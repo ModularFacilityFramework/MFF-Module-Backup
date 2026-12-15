@@ -37,7 +37,7 @@ const FOLDER_PROBLEMS = {
 const COUNT_PROBLEMS = {
   helper_setup: 'the counting helper on the server is not set up correctly',
   helper_missing: 'the counting helper on the server could not be started',
-  other_base: 'the counting helper on the server is set to another base folder',
+  other_base: "the counting helper's folder changed; click Update again",
   not_saved: 'the figures could not be saved'
 };
 
