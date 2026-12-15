@@ -1,0 +1,4 @@
+# /etc/sudoers.d/mff-borg (root:root, 0440). Check it first: visudo -cf <file>
+# MFF_BACKEND_USER is the account the MFF backend runs as.
+# The "" means: with no arguments at all (the request goes in on standard input).
+MFF_BACKEND_USER ALL=(root) NOPASSWD: /usr/local/sbin/mff-borg ""

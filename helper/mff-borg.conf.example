@@ -1,0 +1,14 @@
+# /etc/mff-borg.conf (root:root, 0644 or stricter: nobody but root may write it). key=value, full paths, no trailing slash.
+# This file is the whole list of what the MFF Backup page may name. The page cannot add to it.
+# borg:         the Borg program (one program, full path).
+borg=/usr/bin/borg
+# source_root:  a folder a Borg may back up, or a folder inside which a source may be chosen. Repeat the line for more.
+source_root=/path/to/first/source
+source_root=/path/to/second/source
+# repo_root:    a folder inside which an archive (a folder that is already a Borg archive) may be chosen. Repeat for more.
+repo_root=/path/to/archives
+# repo_mount:   a disc or share that must be mounted (an exact mount point) for any archive below it. Optional, repeat for more.
+#               Without it, an unmounted share would show as an empty folder.
+repo_mount=/path/to/archives/share
+# source_mount: the same for source folders. Optional, repeat for more.
+source_mount=/path/to/first/source

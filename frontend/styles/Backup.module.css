@@ -132,3 +132,137 @@
   margin: 0;
   white-space: nowrap;
 }
+
+/* The Borg tab: a card for each archive, and its Setup window. */
+.info {
+  color: var(--brand);
+}
+
+.card {
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background-color: var(--surface);
+  padding: 10px 12px;
+  margin-bottom: 10px;
+  font-size: 13px;
+  color: var(--ink);
+}
+
+.cardHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  margin-bottom: 6px;
+}
+
+.cardName {
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.cardState {
+  flex: 1 1 200px;
+}
+
+.cardButtons {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.cardButtons .secondary {
+  margin-left: 0;
+}
+
+.badge {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 0 8px;
+  font-size: 11px;
+  color: var(--ink-muted);
+}
+
+.facts {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 4px 16px;
+  margin: 0 0 6px;
+}
+
+.facts dt {
+  color: var(--ink-muted);
+}
+
+.facts dd {
+  margin: 0;
+}
+
+.link {
+  background: none;
+  border: none;
+  padding: 0;
+  color: var(--brand);
+  cursor: pointer;
+  font-size: 13px;
+}
+
+.log {
+  max-height: 260px;
+  overflow: auto;
+  background-color: var(--surface-alt);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  padding: 6px 8px;
+  font-size: 12px;
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+
+.overlay {
+  position: fixed;
+  inset: 0;
+  background-color: rgba(0, 0, 0, 0.4);
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding-top: 5vh;
+  z-index: 1000;
+}
+
+.popin {
+  background-color: var(--surface);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 12px 16px;
+  width: min(760px, 94vw);
+  max-height: 88vh;
+  overflow: auto;
+}
+
+.popin .form {
+  max-width: none;
+}
+
+.popin .form input[type='text'],
+.popin .form textarea,
+.popin .form select {
+  width: 100%;
+  box-sizing: border-box;
+  background-color: var(--surface);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  padding: 4px;
+  font-size: 13px;
+}
+
+.keeps label {
+  margin-right: 16px;
+}
+
+.keeps input {
+  width: 64px;
+}

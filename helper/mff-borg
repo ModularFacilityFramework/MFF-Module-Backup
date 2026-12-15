@@ -1,0 +1,637 @@
+#!/usr/bin/python3 -I
+"""Read the health of a Borg archive, and run Borg on it, for the MFF module "backup".
+
+Runs as root, started by the module's backend through sudo, with NO arguments
+and no options. The backend writes ONE line of JSON on standard input, the
+request; this program builds every Borg command itself from fixed parts.
+
+Requests ({"action": ...}):
+  allowed    {}                                  what the settings file allows
+  validate   {"spec": {...}}                     is this spec inside what is allowed?
+  status     {"repo": "/...", "bypass_lock": bool}  read-only health of one archive (bypass_lock: list without
+             taking Borg's lock, for an archive that is only kept)
+  run        {"spec": {...}}                     borg create, then borg prune
+
+spec: repo, sources[], excludes[], compression, prefix, keep_daily, keep_weekly,
+keep_monthly. Nothing else is read from it.
+
+What the web page can never do, whatever it sends:
+* choose a command, an option or an environment variable;
+* name a source folder or an archive location outside the lists in CONFIG, which
+  only root can write (source_root=, repo_root=; a path that reaches outside
+  them through a symbolic link is refused too);
+* make a new archive: a run needs a folder that is already a Borg repository,
+  and stops when it is not there, not mounted (repo_mount=, source_mount=), empty
+  of sources, or locked. It never breaks a lock;
+* prune anything that does not start with the archive name prefix.
+
+Needs: python3 and the Borg program named in CONFIG. One run at a time on the
+whole machine (LOCK). A run is stopped when standard input closes (the backend
+cannot kill a root process): Borg is sent SIGINT, which makes it write a
+checkpoint and release its lock.
+
+Output, one JSON object per line:
+  {"type": "status", ...}                                  for status
+  {"type": "allowed", "source_roots": [...], "repo_roots": [...]}
+  {"type": "ok"}                                           validate passed
+  {"type": "refused", "reason": "locked", "detail": "..."}
+  {"type": "begin"} {"type": "phase", "phase": "create"|"prune"}
+  {"type": "progress", "files": 1, "original": 2, "compressed": 3, "dedup": 4}
+  {"type": "log", "line": "..."}
+  {"type": "result", "phase": "create", "rc": 0, "files": 1, "original": 2, "compressed": 3, "dedup": 4}
+  {"type": "end", "state": "done"|"cancelled"|"failed", "createRc": 0, "pruneRc": 0, "warnings": false}
+Exit code: 0 answered, 1 stopped, 3 refused, 75 another run is going, 78 setup.
+"""
+import errno
+import fcntl
+import json
+import os
+import pwd
+import re
+import select
+import selectors
+import signal
+import stat
+import subprocess
+import sys
+import time
+
+CONFIG = '/etc/mff-borg.conf'
+LOCK = '/run/mff-borg.lock'
+MOUNTINFO = '/proc/self/mountinfo'
+
+EXIT_OK, EXIT_STOPPED, EXIT_REFUSED, EXIT_BUSY, EXIT_CONFIG = 0, 1, 3, 75, 78
+MAX_REQUEST = 65536
+NETWORK = ('cifs', 'smb3', 'smbfs', 'nfs', 'nfs4', 'fuse.sshfs', 'ceph', 'beegfs')
+COMPRESSION = re.compile(r'^(none|lz4|(zstd|zlib|lzma)(,\d{1,2})?)$')
+PREFIX = re.compile(r'^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$')
+LOG_FILE_LINES = 2000
+PROGRESS_EVERY = 2.0
+LIST_TIMEOUT = 600
+SCAN_SECONDS = 180
+
+
+class Refused(Exception):
+    def __init__(self, reason, detail=''):
+        super().__init__(reason)
+        self.reason = reason
+        self.detail = detail
+
+
+class Stopped(Exception):
+    """The caller went away."""
+
+
+# ---- settings -------------------------------------------------------------
+
+def read_config(config, owner=0):
+    """key=value lines (a key may repeat) of a file that only `owner` can write."""
+    fd = os.open(config, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
+    with os.fdopen(fd, encoding='utf-8') as f:
+        st = os.fstat(f.fileno())
+        if not stat.S_ISREG(st.st_mode) or st.st_uid != owner or st.st_mode & 0o022:
+            raise ValueError('the settings file must be a plain file that only its owner can write')
+        cfg = {'source_root': [], 'repo_root': [], 'repo_mount': [], 'source_mount': []}
+        for line in f:
+            line = line.strip()
+            if not line or line.startswith('#'):
+                continue
+            key, sep, value = line.partition('=')
+            key, value = key.strip(), value.strip()
+            if not sep:
+                raise ValueError('the settings file has a line that is not key=value')
+            if key in cfg:
+                if not full_path(value):
+                    raise ValueError(f'"{key}" must be a full folder path')
+                cfg[key].append(value)
+            elif key == 'borg':
+                cfg['borg'] = value
+            else:
+                raise ValueError(f'unknown setting "{key}"')
+    if not cfg['source_root'] or not cfg['repo_root'] or not cfg.get('borg', '').startswith('/'):
+        raise ValueError('source_root, repo_root and borg must be set')
+    return cfg
+
+
+def full_path(path):
+    return (isinstance(path, str) and path.startswith('/') and path != '/' and os.path.normpath(path) == path
+            and len(path) <= 1000 and not any(c in path for c in '\0\n\r') and '::' not in path)
+
+
+def inside(path, root):
+    return path == root or path.startswith(root + '/')
+
+
+def within_roots(path, roots):
+    """The path is inside one of the roots, also after links are followed."""
+    for root in roots:
+        if inside(path, root) and inside(os.path.realpath(path), os.path.realpath(root)):
+            return True
+    return False
+
+
+# ---- the spec -------------------------------------------------------------
+
+def check_spec(spec, cfg, need_keep=True):
+    """The spec the backend sent, cleaned, or Refused. Nothing else of it is used."""
+    if not isinstance(spec, dict):
+        raise Refused('bad_request')
+    repo = spec.get('repo')
+    if not full_path(repo) or not within_roots(repo, cfg['repo_root']):
+        raise Refused('repo_not_allowed')
+    sources = spec.get('sources')
+    if not isinstance(sources, list) or not 1 <= len(sources) <= 20:
+        raise Refused('bad_request', 'sources')
+    for source in sources:
+        if not full_path(source) or not within_roots(source, cfg['source_root']):
+            raise Refused('source_not_allowed')
+    excludes = spec.get('excludes', [])
+    if (not isinstance(excludes, list) or len(excludes) > 50 or
+            not all(isinstance(e, str) and 1 <= len(e) <= 300 and not any(c in e for c in '\0\n\r') for e in excludes)):
+        raise Refused('bad_exclude')
+    compression = spec.get('compression')
+    if not isinstance(compression, str) or not COMPRESSION.match(compression):
+        raise Refused('bad_compression')
+    prefix = spec.get('prefix')
+    if not isinstance(prefix, str) or not PREFIX.match(prefix):
+        raise Refused('bad_prefix')
+    keep = []
+    for key in ('keep_daily', 'keep_weekly', 'keep_monthly'):
+        value = spec.get(key)
+        if isinstance(value, bool) or not isinstance(value, int) or not 0 <= value <= 3650:
+            raise Refused('bad_keep')
+        keep.append(value)
+    if need_keep and sum(keep) == 0:
+        raise Refused('bad_keep')  # prune with nothing to keep would remove everything
+    return {'repo': repo, 'sources': list(dict.fromkeys(sources)), 'excludes': excludes, 'compression': compression,
+            'prefix': prefix, 'keep_daily': keep[0], 'keep_weekly': keep[1], 'keep_monthly': keep[2]}
+
+
+# ---- mounts and the repository --------------------------------------------
+
+def mount_table(mountinfo):
+    """mount point -> file system type."""
+    table = {}
+    unescape = re.compile(rb'\\([0-7]{3})')
+    with open(mountinfo, 'rb') as f:
+        for line in f:
+            parts = line.rstrip(b'\n').split(b' ')
+            if b'-' not in parts or parts.index(b'-') < 6:
+                continue
+            point = os.fsdecode(unescape.sub(lambda m: bytes([int(m[1], 8)]), parts[4]))
+            table[point] = os.fsdecode(parts[parts.index(b'-') + 1])
+    return table
+
+
+def fstype_of(path, table):
+    best = ''
+    for point in table:
+        if inside(path, point) and len(point) > len(best):
+            best = point
+    return table.get(best) if best else None
+
+
+def required_mounts(path, mounts):
+    return [m for m in mounts if inside(path, m)]
+
+
+def lock_state(repo):
+    """Who holds locks on a Borg 1.x repository. Read only, from its own files."""
+    held = {'exclusive': [], 'shared': [], 'exclusive_dir': False}
+    exclusive = os.path.join(repo, 'lock.exclusive')
+    if os.path.isdir(exclusive):
+        held['exclusive_dir'] = True
+        for name in sorted(os.listdir(exclusive)):
+            m = re.match(r'^(.+)@(\d+)\.(\w+)$', name)
+            held['exclusive'].append({'host': m[1] if m else None, 'pid': int(m[2]) if m else None,
+                                      'since': int(os.stat(os.path.join(exclusive, name)).st_mtime)})
+        if not held['exclusive']:
+            held['exclusive'].append({'host': None, 'pid': None, 'since': int(os.stat(exclusive).st_mtime)})
+    roster = os.path.join(repo, 'lock.roster')
+    if os.path.isfile(roster):
+        since = int(os.stat(roster).st_mtime)
+        try:
+            with open(roster, encoding='utf-8') as f:
+                data = json.load(f)
+        except (OSError, ValueError):
+            data = {}
+        for kind in ('exclusive', 'shared'):
+            for entry in data.get(kind, []) if isinstance(data, dict) else []:
+                if isinstance(entry, list) and entry:
+                    owner = {'host': str(entry[0])[:100], 'pid': entry[1] if len(entry) > 1 and isinstance(entry[1], int) else None,
+                             'since': since}
+                    if kind == 'exclusive' and not any(o['host'] == owner['host'] and o['pid'] == owner['pid'] for o in held['exclusive']):
+                        held['exclusive'].append(owner)
+                    elif kind == 'shared':
+                        held['shared'].append(owner)
+    return held
+
+
+def repo_facts(repo):
+    """Size of the data, number of segment files, and when the repository was last written."""
+    size = files = 0
+    newest = 0
+    deadline = time.monotonic() + SCAN_SECONDS
+    complete = True
+    for name in ('hints', 'index', 'integrity'):
+        for entry in os.scandir(repo):
+            if entry.name.startswith(name + '.'):
+                newest = max(newest, int(entry.stat().st_mtime))
+    stack = [os.path.join(repo, 'data')]
+    while stack:
+        with os.scandir(stack.pop()) as entries:
+            for e in entries:
+                if e.is_dir(follow_symlinks=False):
+                    stack.append(e.path)
+                else:
+                    st = e.stat(follow_symlinks=False)
+                    size += st.st_size
+                    files += 1
+                    newest = max(newest, int(st.st_mtime))
+        if time.monotonic() > deadline:
+            complete = False
+            break
+    return {'size': size if complete else None, 'segments': files if complete else None,
+            'last_written': newest or None}
+
+
+def borg_env():
+    # Both answers are fixed here, never taken from the page. "Unknown unencrypted
+    # repository" is yes because every archive here is one the settings file allows
+    # and that another machine made; "relocated" stays no: a moved archive is
+    # accepted by a person on purpose, not by this program.
+    return {'PATH': '/usr/bin:/bin', 'LC_ALL': 'C.UTF-8', 'LANG': 'C.UTF-8',
+            'HOME': pwd.getpwuid(0).pw_dir,
+            'BORG_UNKNOWN_UNENCRYPTED_REPO_ACCESS_IS_OK': 'yes',
+            'BORG_RELOCATED_REPO_ACCESS_IS_OK': 'no',
+            'BORG_EXIT_CODES': 'modern'}
+
+
+def borg_version(borg):
+    try:
+        out = subprocess.run([borg, '--version'], capture_output=True, text=True, env=borg_env(), timeout=30)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return out.stdout.strip() if out.returncode == 0 else None
+
+
+def list_archives(borg, repo, bypass_lock=False):
+    """(archives, error). Archives are {"name", "time"}; none is guessed.
+    bypass_lock: for an archive that is only kept and that nothing writes to. A plain list takes
+    a shared lock, which writes to the archive's own lock files; this one writes nothing there."""
+    command = [borg, 'list', '--json', '--consider-checkpoints', '--lock-wait', '1', repo]
+    if bypass_lock:
+        command.insert(2, '--bypass-lock')
+    try:
+        out = subprocess.run(command,
+                             capture_output=True, text=True, env=borg_env(), timeout=LIST_TIMEOUT)
+    except subprocess.TimeoutExpired:
+        return None, 'timeout'
+    except OSError:
+        return None, 'borg_missing'
+    if out.returncode != 0:
+        return None, 'lock_timeout' if out.returncode in (72, 73) else 'borg_failed'
+    try:
+        raw = json.loads(out.stdout)['archives']
+        return [{'name': a.get('name') or a.get('archive'), 'time': a.get('time') or a.get('start')} for a in raw], None
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return None, 'borg_failed'
+
+
+def read_status(repo, cfg, mountinfo, bypass_lock=False):
+    table = mount_table(mountinfo)
+    needed = required_mounts(repo, cfg['repo_mount'])
+    out = {'type': 'status', 'condition': None, 'fstype': fstype_of(repo, table), 'mount_required': bool(needed),
+           'borg': None, 'archives': None, 'repo': None, 'locks': None, 'free': None, 'partial': []}
+    if any(m not in table for m in needed):
+        out['condition'] = 'not_mounted'
+        return out
+    if not os.path.isdir(repo):
+        out['condition'] = 'missing'
+        return out
+    try:
+        with open(os.path.join(repo, 'config'), encoding='utf-8', errors='replace') as f:
+            looks_like_borg = '[repository]' in f.read(4096) and os.path.isdir(os.path.join(repo, 'data'))
+    except OSError:
+        looks_like_borg = False
+    if not looks_like_borg:
+        out['condition'] = 'not_repo'
+        return out
+    try:
+        out['repo'] = repo_facts(repo)
+        out['locks'] = lock_state(repo)
+    except OSError:
+        out['condition'] = 'unreadable'
+        return out
+    if out['fstype'] not in NETWORK:
+        try:
+            st = os.statvfs(repo)
+            out['free'] = {'free': st.f_bavail * st.f_frsize, 'total': st.f_blocks * st.f_frsize}
+        except OSError:
+            pass
+    borg = cfg['borg']
+    out['borg'] = borg_version(borg)
+    if out['locks']['exclusive']:
+        out['condition'] = 'locked'
+        return out
+    if out['borg'] is None:
+        out['condition'] = 'no_borg'
+        return out
+    archives, error = list_archives(borg, repo, bypass_lock)
+    if error:
+        out['condition'] = 'locked' if error == 'lock_timeout' else 'unreadable'
+        out['problem'] = error
+        return out
+    real = [a for a in archives if not str(a['name']).endswith('.checkpoint')]
+    out['partial'] = [a for a in archives if str(a['name']).endswith('.checkpoint')]
+    real.sort(key=lambda a: str(a['time']))
+    out['archives'] = {'count': len(real), 'newest': real[-1] if real else None, 'oldest': real[0] if real else None}
+    out['condition'] = 'ok' if real else 'empty'
+    return out
+
+
+# ---- running Borg ----------------------------------------------------------
+
+UNITS = {'B': 1, 'kB': 10 ** 3, 'MB': 10 ** 6, 'GB': 10 ** 9, 'TB': 10 ** 12, 'PB': 10 ** 15}
+
+
+def to_bytes(text):
+    m = re.match(r'^([\d.]+) (B|kB|MB|GB|TB|PB)$', text.strip())
+    return int(float(m[1]) * UNITS[m[2]]) if m else None
+
+
+class Run:
+    """What one Borg process said, as counts, and its log lines for the page."""
+
+    def __init__(self, say):
+        self.say = say
+        self.files = self.original = self.compressed = self.dedup = None
+        self.files_listed = 0
+        self.messages = 0
+        self.last = 0.0
+
+    def line(self, text):
+        text = text.strip()
+        if not text:
+            return
+        try:
+            message = json.loads(text)
+        except ValueError:
+            self.log(text)
+            return
+        kind = message.get('type') if isinstance(message, dict) else None
+        if kind == 'archive_progress':
+            now = time.monotonic()
+            if now - self.last >= PROGRESS_EVERY and not message.get('finished'):
+                self.last = now
+                self.say(type='progress', files=message.get('nfiles'), original=message.get('original_size'),
+                         compressed=message.get('compressed_size'), dedup=message.get('deduplicated_size'))
+        elif kind == 'file_status':
+            self.files_listed += 1
+            if self.files_listed <= LOG_FILE_LINES:
+                self.log(f"{message.get('status')} {message.get('path')}")
+            elif self.files_listed == LOG_FILE_LINES + 1:
+                self.log('(the other files are not listed here)')
+        elif kind == 'log_message':
+            self.stats(str(message.get('message', '')))
+            self.log(f"{message.get('levelname', 'INFO')}: {message.get('message', '')}")
+
+    def stats(self, message):
+        m = re.match(r'^Number of files: (\d+)$', message)
+        if m:
+            self.files = int(m[1])
+        m = re.match(r'^This archive:\s+(\S+ \S+)\s+(\S+ \S+)\s+(\S+ \S+)$', message)
+        if m:
+            self.original, self.compressed, self.dedup = (to_bytes(g) for g in m.groups())
+
+    def log(self, text):
+        self.messages += 1
+        if self.messages <= LOG_FILE_LINES * 3:
+            self.say(type='log', line=text[:500])
+
+
+def run_borg(command, stdin_fd, run, grace=(60.0, 30.0)):
+    """Runs Borg; on stdin EOF sends SIGINT, then SIGTERM, then kills. Returns (rc, cancelled)."""
+    proc = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                            env=borg_env(), close_fds=True)
+    sel = selectors.DefaultSelector()
+    sel.register(proc.stdout, selectors.EVENT_READ, 'out')
+    sel.register(proc.stderr, selectors.EVENT_READ, 'err')
+    sel.register(stdin_fd, selectors.EVENT_READ, 'in')
+    buffers = {'out': b'', 'err': b''}
+    cancelled = False
+    escalate = []  # (time, signal)
+    open_pipes = 2
+    try:
+        while open_pipes:
+            for key, _ in sel.select(timeout=1.0):
+                kind = key.data
+                if kind == 'in':
+                    if os.read(stdin_fd, 4096) == b'':
+                        sel.unregister(stdin_fd)
+                        cancelled = True
+                        proc.send_signal(signal.SIGINT)
+                        now = time.monotonic()
+                        escalate = [(now + grace[0], signal.SIGTERM), (now + grace[0] + grace[1], signal.SIGKILL)]
+                    continue
+                data = os.read(key.fd, 65536)
+                if not data:
+                    sel.unregister(key.fileobj)
+                    open_pipes -= 1
+                    data = b'\n'
+                buffers[kind] += data
+                parts = re.split(rb'[\r\n]', buffers[kind])
+                buffers[kind] = parts.pop()
+                for part in parts:
+                    run.line(part.decode('utf-8', 'replace'))
+            while escalate and time.monotonic() > escalate[0][0]:
+                proc.send_signal(escalate.pop(0)[1])
+        code = proc.wait()
+    except BaseException:
+        proc.kill()
+        proc.wait()
+        raise
+    finally:
+        sel.close()
+        proc.stdout.close()
+        proc.stderr.close()
+    return code, cancelled
+
+
+def create_command(borg, spec):
+    command = [borg, 'create', '--log-json', '--progress', '--list', '--filter', 'AME', '--stats', '--show-rc',
+               '--compression', spec['compression'], '--exclude-caches', '--lock-wait', '30']
+    command += [f'--exclude={pattern}' for pattern in spec['excludes']]
+    return command + [f"{spec['repo']}::{spec['prefix']}{{now}}"] + spec['sources']
+
+
+def prune_command(borg, spec):
+    return [borg, 'prune', '--log-json', '--list', '--show-rc', '--lock-wait', '30',
+            '--glob-archives', spec['prefix'] + '*',
+            '--keep-daily', str(spec['keep_daily']), '--keep-weekly', str(spec['keep_weekly']),
+            '--keep-monthly', str(spec['keep_monthly']), spec['repo']]
+
+
+def check_run(spec, cfg, mountinfo):
+    """Everything that must be true before Borg is started. Raises Refused."""
+    table = mount_table(mountinfo)
+    if any(m not in table for m in required_mounts(spec['repo'], cfg['repo_mount'])):
+        raise Refused('not_mounted', 'archive')
+    for source in spec['sources']:
+        if any(m not in table for m in required_mounts(source, cfg['source_mount'])):
+            raise Refused('not_mounted', 'source')
+    if not os.path.isdir(spec['repo']):
+        raise Refused('repo_missing')  # an archive is never made by a run: that is a separate, explicit action
+    try:
+        with open(os.path.join(spec['repo'], 'config'), encoding='utf-8', errors='replace') as f:
+            ok = '[repository]' in f.read(4096) and os.path.isdir(os.path.join(spec['repo'], 'data'))
+    except OSError:
+        ok = False
+    if not ok:
+        raise Refused('not_a_repo')
+    for source in spec['sources']:
+        try:
+            st = os.stat(source)
+            if not stat.S_ISDIR(st.st_mode):
+                raise Refused('source_missing')
+            with os.scandir(source) as entries:
+                if not any(True for _ in entries):
+                    raise Refused('source_empty')  # a source that is not really there looks empty
+        except FileNotFoundError:
+            raise Refused('source_missing')
+        except PermissionError:
+            raise Refused('source_unreadable')
+    held = lock_state(spec['repo'])
+    if held['exclusive']:
+        owner = held['exclusive'][0]
+        raise Refused('locked', f"{owner.get('host') or '?'}:{owner.get('pid') or '?'}")
+    if not os.path.exists(cfg['borg']):
+        raise Refused('borg_missing')
+
+
+def is_warning(rc):
+    # BORG_EXIT_CODES=modern: 1 is a warning, so are 100..127 (for example "a file changed
+    # while it was backed up", which is what a database folder gives while it runs).
+    return rc == 1 or 100 <= rc <= 127
+
+
+def is_good(rc):
+    return rc == 0 or is_warning(rc)
+
+
+def run_all(spec, cfg, stdin_fd, say):
+    run = Run(say)
+    borg = cfg['borg']
+    say(type='phase', phase='create')
+    create_rc, cancelled = run_borg(create_command(borg, spec), stdin_fd, run)
+    say(type='result', phase='create', rc=create_rc, files=run.files, original=run.original, compressed=run.compressed,
+        dedup=run.dedup)
+    if cancelled:
+        say(type='end', state='cancelled', createRc=create_rc, pruneRc=None)
+        return EXIT_STOPPED
+    if not is_good(create_rc):
+        say(type='end', state='failed', createRc=create_rc, pruneRc=None)  # no prune after a failed backup
+        return EXIT_OK
+    say(type='phase', phase='prune')
+    prune_rc, cancelled = run_borg(prune_command(borg, spec), stdin_fd, run)
+    say(type='result', phase='prune', rc=prune_rc)
+    state = 'cancelled' if cancelled else ('done' if is_good(prune_rc) else 'failed')
+    say(type='end', state=state, createRc=create_rc, pruneRc=prune_rc, warnings=is_warning(create_rc) or is_warning(prune_rc))
+    return EXIT_STOPPED if cancelled else EXIT_OK
+
+
+# ---- the program ------------------------------------------------------------
+
+def read_request(fd, wait):
+    buffer = b''
+    deadline = time.monotonic() + wait
+    while b'\n' not in buffer:
+        left = deadline - time.monotonic()
+        if left <= 0 or not select.select([fd], [], [], left)[0]:
+            raise Stopped()
+        data = os.read(fd, 4096)
+        if not data:
+            raise Stopped()
+        buffer += data
+        if len(buffer) > MAX_REQUEST:
+            raise Refused('bad_request')
+    line, _, _ = buffer.partition(b'\n')
+    try:
+        request = json.loads(line.decode('utf-8'))
+    except ValueError:
+        raise Refused('bad_request')
+    if not isinstance(request, dict) or request.get('action') not in ('allowed', 'validate', 'status', 'run'):
+        raise Refused('bad_request')
+    return request
+
+
+def lower_priority():
+    os.setpriority(os.PRIO_PROCESS, 0, 19)
+    try:
+        subprocess.run(['/usr/bin/ionice', '-c', '3', '-p', str(os.getpid())], check=True,
+                       stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL)
+    except (OSError, subprocess.SubprocessError):
+        pass
+
+
+def run(config=CONFIG, lock=LOCK, owner=0, mountinfo=MOUNTINFO, stdin_fd=0, priority=True, wait=30.0):
+    def say(**message):
+        print(json.dumps(message), flush=True)
+
+    try:
+        cfg = read_config(config, owner)
+    except (OSError, ValueError) as e:
+        print(f'mff-borg: {e}', file=sys.stderr)
+        return EXIT_CONFIG
+    try:
+        request = read_request(stdin_fd, wait)
+        action = request['action']
+        if action == 'allowed':
+            say(type='allowed', source_roots=cfg['source_root'], repo_roots=cfg['repo_root'])
+            return EXIT_OK
+        if action == 'status':
+            repo = request.get('repo')
+            if not full_path(repo) or not within_roots(repo, cfg['repo_root']):
+                raise Refused('repo_not_allowed')
+            if priority:
+                lower_priority()
+            say(**read_status(repo, cfg, mountinfo, request.get('bypass_lock') is True))
+            return EXIT_OK
+        spec = check_spec(request.get('spec'), cfg, need_keep=action == 'run')
+        if action == 'validate':
+            say(type='ok')
+            return EXIT_OK
+        lock_fd = os.open(lock, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+        try:
+            try:
+                fcntl.flock(lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                say(type='refused', reason='busy', detail='')
+                return EXIT_BUSY
+            check_run(spec, cfg, mountinfo)
+            say(type='begin')
+            if priority:
+                lower_priority()
+            return run_all(spec, cfg, stdin_fd, say)
+        finally:
+            os.close(lock_fd)
+    except Refused as e:
+        say(type='refused', reason=e.reason, detail=e.detail)
+        return EXIT_REFUSED
+    except (Stopped, BrokenPipeError):
+        try:
+            os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
+        except OSError:
+            pass
+        return EXIT_STOPPED
+    except OSError as e:
+        if e.errno == errno.ENOENT and 'borg' in str(e.filename or ''):
+            say(type='refused', reason='borg_missing', detail='')
+            return EXIT_REFUSED
+        raise
+
+
+if __name__ == '__main__':
+    if len(sys.argv) > 1:
+        sys.exit('mff-borg takes no arguments')
+    sys.exit(run())

@@ -18,10 +18,12 @@
 import React from 'react';
 import manifest from '../../module.manifest.json';
 import HomesTab from './HomesTab';
+import BorgTab from './BorgTab';
 import SetupTab from './SetupTab';
 
 const TABS = [
   { key: 'homes', label: 'Home folders', component: HomesTab },
+  { key: 'borg', label: 'Borg', component: BorgTab },
   { key: 'setup', label: 'Setup', component: SetupTab }
 ];
 

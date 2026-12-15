@@ -1,7 +1,7 @@
 {
   "id": "backup",
   "label": "Backup",
-  "version": "0.1.7",
+  "version": "0.1.8",
   "tablePrefix": "backup_",
   "mountPath": "/backup",
   "backendEntry": "backend/index.js",
@@ -11,6 +11,11 @@
     {
       "key": "homes",
       "label": "Home folders"
+    },
+    {
+      "key": "borg",
+      "label": "Borg",
+      "admin": true
     },
     {
       "key": "setup",

@@ -121,3 +121,63 @@ CREATE TABLE IF NOT EXISTS backup_sync_queue (
   UNIQUE KEY uq_sync_folder (folder_name),
   KEY idx_state (state, id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- The Borg archives this module looks after. Everything here is set in the app
+-- (the Borg tab, Setup button); nothing is stored in the repo. sources and
+-- excludes are JSON lists. mode: active, archive_only (never run, never pruned).
+-- name_prefix starts every archive name made by a run and decides what is pruned.
+CREATE TABLE IF NOT EXISTS backup_borgs (
+  id BIGINT AUTO_INCREMENT PRIMARY KEY,
+  name VARCHAR(100) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,
+  mode VARCHAR(16) NOT NULL DEFAULT 'active',
+  sources TEXT NOT NULL,
+  excludes TEXT NOT NULL,
+  repo_path VARCHAR(500) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,
+  compression VARCHAR(16) NOT NULL DEFAULT 'lz4',
+  name_prefix VARCHAR(64) NOT NULL,
+  keep_daily INT NOT NULL DEFAULT 7,
+  keep_weekly INT NOT NULL DEFAULT 4,
+  keep_monthly INT NOT NULL DEFAULT 6,
+  UNIQUE KEY uq_borg_name (name)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- The last read of each archive's health. data is the last read that gave an
+-- answer (its condition may be missing, locked, empty...), good the last one
+-- that could list the archives. A read that could not be made at all
+-- (read_error) changes neither.
+CREATE TABLE IF NOT EXISTS backup_borg_status (
+  borg_id BIGINT PRIMARY KEY,
+  read_at TIMESTAMP NULL DEFAULT NULL,
+  data MEDIUMTEXT NULL,
+  good_at TIMESTAMP NULL DEFAULT NULL,
+  good MEDIUMTEXT NULL,
+  read_error VARCHAR(32) NULL,
+  read_error_at TIMESTAMP NULL DEFAULT NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- Runs of a Borg: waiting, running, finished. open_key is borg_id while the run
+-- is waiting or running and NULL after, so that one Borg has at most one open run.
+-- state: queued, running, done, done_warnings, failed, cancelled, interrupted.
+CREATE TABLE IF NOT EXISTS backup_borg_runs (
+  id BIGINT AUTO_INCREMENT PRIMARY KEY,
+  borg_id BIGINT NOT NULL,
+  open_key BIGINT NULL,
+  state VARCHAR(16) NOT NULL DEFAULT 'queued',
+  reason VARCHAR(32) NULL,
+  requested_by VARCHAR(255) NULL,
+  requested_at TIMESTAMP NULL DEFAULT NULL,
+  started_at TIMESTAMP NULL DEFAULT NULL,
+  finished_at TIMESTAMP NULL DEFAULT NULL,
+  phase VARCHAR(16) NULL,
+  create_rc INT NULL,
+  prune_rc INT NULL,
+  files BIGINT NULL,
+  original_bytes BIGINT NULL,
+  compressed_bytes BIGINT NULL,
+  dedup_bytes BIGINT NULL,
+  progress_files BIGINT NULL,
+  progress_original BIGINT NULL,
+  log_tail MEDIUMTEXT NULL,
+  UNIQUE KEY uq_borg_open (open_key),
+  KEY idx_borg_runs (borg_id, id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;

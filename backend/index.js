@@ -11,6 +11,9 @@ const createShareStore = require('./shares/store');
 const createSbldataService = require('./shares/sbldataService');
 const createSbl01Service = require('./shares/sbl01Service');
 const buildSharesRouter = require('./routes/sharesRoutes');
+const createBorgStore = require('./borg/store');
+const createBorgService = require('./borg/borgService');
+const buildBorgRouter = require('./routes/borgRoutes');
 
 module.exports = function register(coreApi) {
   // This module's own pool, built from the credentials core holds for this
@@ -29,11 +32,15 @@ module.exports = function register(coreApi) {
   homes.start();
   sbldata.start();
   sbl01.start();
-  if (coreApi.onShutdown) coreApi.onShutdown(() => Promise.all([homes.stop(), sbldata.stop(), sbl01.stop()]));
+  const borgStore = createBorgStore(pool);
+  const borg = createBorgService({ store: borgStore, isShuttingDown });
+  borg.start().catch(err => console.error('[backup] The Borg loop did not start:', err));
+  if (coreApi.onShutdown) coreApi.onShutdown(() => Promise.all([homes.stop(), sbldata.stop(), sbl01.stop(), borg.stop()]));
 
   const router = express.Router();
   router.use(buildHomesRouter(coreApi, store, homes));
   router.use(buildSharesRouter(coreApi, shareStore, sbldata, sbl01));
+  router.use(buildBorgRouter(coreApi, borgStore, borg));
   return {
     router,
     moduleId: manifest.id,

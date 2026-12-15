@@ -32,9 +32,13 @@ The copy of the Linux homes: folder, name, size on Linux homes, size on sbl01 (f
 - Names that differ only by case (for example `software` and `Software`) are shown as a conflict, without a Sync button. Folders that are only on sbl01 are listed as "not on Linux homes".
 - Files the share cannot store are counted on the row; their names go to the server log. When rsync skips its deletes after a read error, the row says so and that run does not count as the last successful sync.
 
+## Borg
+
+The Borg tab has a card for each Borg archive: its state in plain words, the last backup and its age, the archives (number, newest, oldest), the size stored, free space where that means something, and when it was last read. The figures are the last saved read of the archive (every six hours, after a run, after a change of its settings), never a read made by opening the page; a read that cannot be made does not replace the last good figures. Run makes a new archive and then prunes, in the background, one Borg at a time (the queue is in the database and survives a restart of the backend), with progress, a log and Cancel. An archive that is only kept ("archive only") has no Run button and is never changed. Administrators and developers only, unless core's Access page gives the `borg` page to others.
+
 ## Installing the helpers
 
-Done once per server by its administrator, not by MFF. Python 3 and `ionice` (util-linux) are needed for both, `rsync` for the second.
+Done once per server by its administrator, not by MFF. Python 3 and `ionice` (util-linux) are needed for all of them, `rsync` for the sync, Borg for the Borg helper.
 
 ### Linux home count: `mff-home-usage`
 
@@ -50,6 +54,17 @@ Done once per server by its administrator, not by MFF. Python 3 and `ionice` (ut
 1. `install -o root -g root -m 0755 helper/mff-sbl01-sync /usr/local/sbin/mff-sbl01-sync`
 2. Copy `helper/mff-sbl01-sync.conf.example` to `/etc/mff-sbl01-sync.conf` (root:root, 0644) and write the three folders in it. `source` and `copy` must be the folders chosen on the Setup tab (the Linux homes folder, and the copy folder on sbl01): a sync is refused if they differ.
 3. Copy `helper/sudoers-sbl01.example` to `/etc/sudoers.d/mff-sbl01-sync` (root:root, 0440) with the account the MFF backend runs as, after checking it with `visudo -cf`.
+
+### Borg: `mff-borg`
+
+Needs Python 3, `ionice` and the Borg program (Debian: the `borg` or `borgbackup` package).
+
+1. `install -o root -g root -m 0755 helper/mff-borg /usr/local/sbin/mff-borg`
+2. Copy `helper/mff-borg.conf.example` to `/etc/mff-borg.conf` (root:root, 0644) and write in it the Borg program, the folders a Borg may back up (`source_root`), the folders that may hold archives (`repo_root`), and the discs or shares that must be mounted (`repo_mount`, `source_mount`). The Borg tab can only choose inside this list.
+3. Copy `helper/sudoers-borg.example` to `/etc/sudoers.d/mff-borg` (root:root, 0440) with the account the MFF backend runs as, after checking it with `visudo -cf`.
+4. In MFF, Backup, Borg: add each Borg with the Setup window (name, source folders, what to leave out, archive location, compression, archive name prefix, how many to keep).
+
+A run never makes a new archive, never breaks a lock and prunes only archives whose name starts with the Borg's prefix. The page can read what the archives look like and start a run; it cannot choose a command, an option or a folder outside the list.
 
 An update of this module does not update the installed helpers: repeat step 1 when a file in `helper/` changes.
 

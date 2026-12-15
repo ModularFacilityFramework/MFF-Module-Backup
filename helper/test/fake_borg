@@ -1,0 +1,112 @@
+#!/usr/bin/python3
+"""A stand-in for the borg program, for tests. It keeps its state in <repo>/fake/:
+archives.json, calls.jsonl (what it was asked, and the environment it saw), and
+mode (fail, warn, sleep, prunefail, listfail). It never touches anything else."""
+import fnmatch
+import json
+import os
+import signal
+import sys
+import time
+
+args = sys.argv[1:]
+
+
+def repo_of(items):
+    for item in items:
+        if item.startswith('/'):
+            return item.split('::')[0]
+    return None
+
+
+def fake_dir(repo):
+    d = os.path.join(repo, 'fake')
+    os.makedirs(d, exist_ok=True)
+    return d
+
+
+def load(repo):
+    try:
+        with open(os.path.join(fake_dir(repo), 'archives.json')) as f:
+            return json.load(f)
+    except OSError:
+        return []
+
+
+def save(repo, archives):
+    with open(os.path.join(fake_dir(repo), 'archives.json'), 'w') as f:
+        json.dump(archives, f)
+
+
+def say(message, level='INFO', kind='log_message'):
+    print(json.dumps({'type': kind, 'message': message, 'levelname': level, 'time': time.time()}), file=sys.stderr, flush=True)
+
+
+if args[:1] == ['--version']:
+    print('borg 1.4.0')
+    sys.exit(0)
+
+command = args[0]
+repo = repo_of(args[1:])
+mode = ''
+if repo and os.path.isdir(repo):
+    try:
+        mode = open(os.path.join(fake_dir(repo), 'mode')).read().strip()
+    except OSError:
+        pass
+    with open(os.path.join(fake_dir(repo), 'calls.jsonl'), 'a') as f:
+        env = {k: v for k, v in os.environ.items() if k.startswith('BORG_')}
+        f.write(json.dumps({'argv': args, 'env': env}) + '\n')
+
+if command == 'list':
+    if mode == 'listfail':
+        sys.exit(2)
+    print(json.dumps({'archives': [{'name': a['name'], 'time': a['time'], 'id': 'x'} for a in load(repo)]}))
+    sys.exit(0)
+
+if command == 'create':
+    if mode == 'sleep':
+        def stop(signum, frame):
+            say('Got Ctrl-C / SIGINT.', 'WARNING')
+            say('terminating with error status, rc 130', 'ERROR')
+            sys.exit(130)
+        signal.signal(signal.SIGINT, stop)
+        say('started')
+        time.sleep(60)
+    if mode == 'fail':
+        say('Repository error', 'ERROR')
+        say('terminating with error status, rc 2', 'ERROR')
+        sys.exit(2)
+    name = [a for a in args if '::' in a][0].split('::', 1)[1].replace('{now}', os.environ.get('FAKE_NOW', '2026-12-15T10:00:00'))
+    for i in range(3):
+        print(json.dumps({'type': 'file_status', 'status': 'A', 'path': f'/src/file{i}'}), file=sys.stderr, flush=True)
+    print(json.dumps({'type': 'archive_progress', 'nfiles': 3, 'original_size': 3000, 'compressed_size': 2000,
+                      'deduplicated_size': 1000, 'path': '/src/file2', 'time': time.time(), 'finished': False}), file=sys.stderr, flush=True)
+    say('Number of files: 12')
+    say('This archive:                1.50 MB              1.20 MB            300 kB')
+    archives = load(repo)
+    archives.append({'name': name, 'time': os.environ.get('FAKE_NOW', '2026-12-15T10:00:00')})
+    save(repo, archives)
+    if mode == 'warn':
+        say('terminating with warning status, rc 1', 'WARNING')
+        sys.exit(1)
+    if mode == 'warn100':
+        say('terminating with warning status, rc 105', 'WARNING')
+        sys.exit(105)
+    say('terminating with success status, rc 0')
+    sys.exit(0)
+
+if command == 'prune':
+    if mode == 'prunefail':
+        say('prune failed', 'ERROR')
+        sys.exit(2)
+    glob = args[args.index('--glob-archives') + 1]
+    keep = int(args[args.index('--keep-daily') + 1])
+    archives = load(repo)
+    mine = sorted([a for a in archives if fnmatch.fnmatch(a['name'], glob)], key=lambda a: a['time'])
+    drop = {a['name'] for a in mine[:max(0, len(mine) - keep)]}
+    save(repo, [a for a in archives if a['name'] not in drop])
+    say(f'Pruned {len(drop)}')
+    sys.exit(0)
+
+sys.exit(2)

@@ -8,7 +8,7 @@
   },
   "scripts": {
     "lint": "eslint backend frontend --ext .js",
-    "test": "node --test backend/test/ && python3 -B -m unittest discover -s helper/test"
+    "test": "node --test --test-concurrency=1 backend/test/ && python3 -B -m unittest discover -s helper/test"
   },
   "dependencies": {
     "express": "^5.3.0",
