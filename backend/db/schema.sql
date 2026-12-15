@@ -181,3 +181,11 @@ CREATE TABLE IF NOT EXISTS backup_borg_runs (
   UNIQUE KEY uq_borg_open (open_key),
   KEY idx_borg_runs (borg_id, id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- Borgs that were loaded from the presets file (see backend/borg/presets.js). A
+-- name is loaded once, ever: a Borg that was edited or removed afterwards does not
+-- come back, and is never overwritten.
+CREATE TABLE IF NOT EXISTS backup_borg_loaded (
+  preset_name VARCHAR(100) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin PRIMARY KEY,
+  loaded_at TIMESTAMP NULL DEFAULT NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;

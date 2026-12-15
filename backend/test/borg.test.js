@@ -11,6 +11,7 @@ const createBorgStore = require('../borg/store');
 const createBorgService = require('../borg/borgService');
 const startHelper = require('../borg/borgRunner');
 const buildBorgRouter = require('../routes/borgRoutes');
+const createPresetLoader = require('../borg/presets');
 
 const HELPER = path.join(__dirname, '../../helper/mff-borg');
 const FAKE = path.join(__dirname, '../../helper/test/fake_borg');
@@ -48,7 +49,7 @@ const names = repo => JSON.parse(fs.readFileSync(path.join(repo, 'fake/archives.
 
 test.beforeEach(async t => {
   if (!db) return t.skip('MariaDB is not installed here');
-  for (const table of ['borgs', 'borg_status', 'borg_runs']) await db.pool.query(`TRUNCATE backup_${table}`);
+  for (const table of ['borgs', 'borg_status', 'borg_runs', 'borg_loaded']) await db.pool.query(`TRUNCATE backup_${table}`);
   dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'mff-backup-borg-')));
   src = make('data');
   fs.writeFileSync(path.join(src, 'f'), 'data');
@@ -421,4 +422,86 @@ test('the API: without the helper, settings cannot be saved and the reason is pl
   assert.equal(answer.code, 'helper');
   assert.equal((await call('GET', '/borg/allowed'))[0], 503);
   assert.deepEqual(await store.listBorgs(), []);
+});
+
+// ---- the presets file ----
+function presetFile(list, mode = 0o644) {
+  const file = path.join(dir, 'presets.json');
+  fs.writeFileSync(file, JSON.stringify(list), { mode });
+  fs.chmodSync(file, mode);
+  return file;
+}
+const loader = (file, options = {}) => createPresetLoader({
+  store, runHelper, file, ownerUid: process.getuid(), clock: () => now, log: { error: () => {} }, ...options
+});
+const preset = (repo, extra = {}) => ({ ...settings(repo), ...extra });
+
+test('presets: the Borgs in the file are added once, checked by the helper, and read at once', async () => {
+  const a = repoAt('a');
+  const b = repoAt('b');
+  seed(a, [['garcon-1', '2026-12-14T23:00:00']]);
+  seed(b, [['gpu1-1', '2026-01-01T23:00:00']]);
+  const file = presetFile([preset(a), preset(b, { name: 'GPU1', mode: 'archive_only', prefix: 'gpu1-' })]);
+  const s = service({ presets: loader(file) });
+  await s.tick();
+  const borgs = (await s.overview()).borgs;
+  assert.deepEqual(borgs.map(x => [x.name, x.mode, x.state]), [['GPU5', 'active', 'ok'], ['GPU1', 'archive_only', 'ok']]);
+  assert.deepEqual(borgs[0].excludes, ['*/.cache/*']);
+  await s.tick();
+  assert.equal((await store.listBorgs()).length, 2); // not added twice
+});
+
+test('presets: a Borg that was edited or removed is not overwritten and does not come back', async () => {
+  const a = repoAt('a');
+  const file = presetFile([preset(a)]);
+  let s = service({ presets: loader(file) });
+  await s.tick();
+  const [borg] = await store.listBorgs();
+  await store.updateBorg(borg.id, { ...settings(a), keepDaily: 2, prefix: 'mine-' });
+  presetFile([preset(a), preset(repoAt('c'), { name: 'Other', prefix: 'other-' })]); // the file changes
+  s = service({ presets: loader(file) }); // a new backend
+  await s.tick();
+  assert.equal((await store.getBorg(borg.id)).keepDaily, 2);
+  assert.equal((await store.getBorg(borg.id)).prefix, 'mine-');
+  assert.deepEqual((await store.listBorgs()).map(x => x.name), ['GPU5', 'Other']);
+  await db.pool.query('DELETE FROM backup_borgs WHERE id = ?', [borg.id]);
+  s = service({ presets: loader(file) });
+  await s.tick();
+  assert.deepEqual((await store.listBorgs()).map(x => x.name), ['Other']); // removed, so it stays removed
+});
+
+test('presets: a name or an archive someone already uses is left alone', async () => {
+  const a = repoAt('a');
+  await store.addBorg(settings(a, { name: 'Mine' }));
+  const file = presetFile([preset(a, { name: 'Preset' }), preset(repoAt('b'), { name: 'Mine', prefix: 'x-' })]);
+  const s = service({ presets: loader(file) });
+  await s.tick();
+  assert.deepEqual((await store.listBorgs()).map(x => x.name), ['Mine']); // same prefix on the same archive; same name
+});
+
+test('presets: what the helper refuses, a file anyone can write, a wrong owner or bad text load nothing', async () => {
+  const a = repoAt('a');
+  const s = service();
+  for (const file of [
+    presetFile([preset('/etc/elsewhere')]), presetFile([preset(a, { sources: ['/etc'] })]), presetFile([preset(a, { keepDaily: 'x' })]),
+    presetFile([preset(a)], 0o666), presetFile('not a list')
+  ]) {
+    assert.equal((await loader(file).load()).length, 0);
+  }
+  assert.equal((await loader(presetFile([preset(a)]), { ownerUid: process.getuid() + 1 }).load()).length, 0);
+  assert.equal((await loader(path.join(dir, 'nothing.json')).load()).length, 0);
+  assert.deepEqual(await store.listBorgs(), []);
+  assert.ok(s);
+});
+
+test('presets: with the helper missing nothing is loaded, and it is loaded when the helper is there', async () => {
+  const a = repoAt('a');
+  const file = presetFile([preset(a)]);
+  const l = loader(file);
+  helperBroken = true;
+  assert.equal((await l.load()).length, 0);
+  assert.deepEqual(await store.listBorgs(), []);
+  helperBroken = false;
+  assert.equal((await l.load()).length, 1); // tried again, though the file did not change
+  assert.equal((await l.load()).length, 0);
 });

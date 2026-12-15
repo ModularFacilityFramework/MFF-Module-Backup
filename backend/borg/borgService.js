@@ -69,7 +69,7 @@ function describeStatus(data) {
 
 module.exports = function createBorgService({
   store, runHelper = startHelper, clock = () => new Date(), isShuttingDown = () => false, pauseMs = 0, saveEveryMs = SAVE_EVERY_MS,
-  timers = true
+  timers = true, presets = null
 }) {
   let pumping = false;
   let current = null; // { id, borgId, stop(), log: [], phase, files, original }
@@ -172,6 +172,7 @@ module.exports = function createBorgService({
     if (pumping || stopping) return;
     pumping = true;
     try {
+      if (presets) (await presets.load()).forEach(id => dirty.add(id));
       for (;;) {
         if (stopping || isShuttingDown()) break;
         const job = await store.nextQueued();
@@ -236,6 +237,7 @@ module.exports = function createBorgService({
     async start() {
       const interrupted = await store.interruptRunning(clock());
       interrupted.forEach(r => dirty.add(r.borg_id));
+      if (presets) presets.retry();
       if (!timers) return;
       setTimeout(safeTick, 5000).unref();
       setInterval(safeTick, TICK_MS).unref();

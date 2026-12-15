@@ -62,7 +62,7 @@ Needs Python 3, `ionice` and the Borg program (Debian: the `borg` or `borgbackup
 1. `install -o root -g root -m 0755 helper/mff-borg /usr/local/sbin/mff-borg`
 2. Copy `helper/mff-borg.conf.example` to `/etc/mff-borg.conf` (root:root, 0644) and write in it the Borg program, the folders a Borg may back up (`source_root`), the folders that may hold archives (`repo_root`), and the discs or shares that must be mounted (`repo_mount`, `source_mount`). The Borg tab can only choose inside this list.
 3. Copy `helper/sudoers-borg.example` to `/etc/sudoers.d/mff-borg` (root:root, 0440) with the account the MFF backend runs as, after checking it with `visudo -cf`.
-4. In MFF, Backup, Borg: add each Borg with the Setup window (name, source folders, what to leave out, archive location, compression, archive name prefix, how many to keep).
+4. Either add each Borg in MFF, Backup, Borg, with the Setup window, or let the backend load them from `/etc/mff-borg-presets.json` (root:root, 0644, a JSON list of `{name, mode, sources, excludes, repo, compression, prefix, keepDaily, keepWeekly, keepMonthly}`). The file is read every minute; each Borg in it is checked by the helper and added once. One that was edited or removed afterwards is never overwritten and does not come back.
 
 A run never makes a new archive, never breaks a lock and prunes only archives whose name starts with the Borg's prefix. The page can read what the archives look like and start a run; it cannot choose a command, an option or a folder outside the list.
 

@@ -14,6 +14,8 @@ const buildSharesRouter = require('./routes/sharesRoutes');
 const createBorgStore = require('./borg/store');
 const createBorgService = require('./borg/borgService');
 const buildBorgRouter = require('./routes/borgRoutes');
+const createPresetLoader = require('./borg/presets');
+const startBorgHelper = require('./borg/borgRunner');
 
 module.exports = function register(coreApi) {
   // This module's own pool, built from the credentials core holds for this
@@ -33,7 +35,8 @@ module.exports = function register(coreApi) {
   sbldata.start();
   sbl01.start();
   const borgStore = createBorgStore(pool);
-  const borg = createBorgService({ store: borgStore, isShuttingDown });
+  const presets = createPresetLoader({ store: borgStore, runHelper: startBorgHelper });
+  const borg = createBorgService({ store: borgStore, isShuttingDown, presets });
   borg.start().catch(err => console.error('[backup] The Borg loop did not start:', err));
   if (coreApi.onShutdown) coreApi.onShutdown(() => Promise.all([homes.stop(), sbldata.stop(), sbl01.stop(), borg.stop()]));
 

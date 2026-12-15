@@ -58,6 +58,16 @@ module.exports = function createBorgStore(pool) {
       }
     },
 
+    // true: this preset name is claimed now, for the first and only time.
+    async claimPreset(name, at) {
+      const r = await query('INSERT IGNORE INTO backup_borg_loaded (preset_name, loaded_at) VALUES (?, ?)', [name, at]);
+      return r.affectedRows > 0;
+    },
+
+    async presetWasLoaded(name) {
+      return (await query('SELECT 1 FROM backup_borg_loaded WHERE preset_name = ?', [name])).length > 0;
+    },
+
     // ---- status ----
     async getStatus(borgId) {
       const rows = await query('SELECT * FROM backup_borg_status WHERE borg_id = ?', [borgId]);
