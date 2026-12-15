@@ -23,7 +23,8 @@ What the web page can never do, whatever it sends:
 * make a new archive: a run needs a folder that is already a Borg repository,
   and stops when it is not there, not mounted (repo_mount=, source_mount=), empty
   of sources, or locked. It never breaks a lock;
-* prune anything that does not start with the archive name prefix.
+* prune anything that does not start with the archive name prefix;
+* back up a folder that is mounted from elsewhere inside a source (create has --one-file-system).
 
 Needs: python3 and the Borg program named in CONFIG. One run at a time on the
 whole machine (LOCK). A run is stopped when standard input closes (the backend
@@ -460,7 +461,7 @@ def run_borg(command, stdin_fd, run, grace=(60.0, 30.0)):
 
 def create_command(borg, spec):
     command = [borg, 'create', '--log-json', '--progress', '--list', '--filter', 'AME', '--stats', '--show-rc',
-               '--compression', spec['compression'], '--exclude-caches', '--lock-wait', '30']
+               '--compression', spec['compression'], '--exclude-caches', '--one-file-system', '--lock-wait', '30']
     command += [f'--exclude={pattern}' for pattern in spec['excludes']]
     return command + [f"{spec['repo']}::{spec['prefix']}{{now}}"] + spec['sources']
 

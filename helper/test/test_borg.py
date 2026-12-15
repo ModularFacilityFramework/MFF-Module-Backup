@@ -282,7 +282,7 @@ class Running(Setup):
         # The commands are built from fixed parts and the saved values.
         create_call, prune_call = [c['argv'] for c in self.calls()]
         self.assertEqual(create_call[:2], ['create', '--log-json'])
-        for wanted in ('--list', '--stats', '--show-rc', '--exclude-caches', '--exclude=*/.cache/*', f'{self.repo}::host-{{now}}', self.src):
+        for wanted in ('--list', '--stats', '--show-rc', '--exclude-caches', '--one-file-system', '--exclude=*/.cache/*', f'{self.repo}::host-{{now}}', self.src):
             self.assertIn(wanted, create_call)
         self.assertEqual(create_call[create_call.index('--compression') + 1], 'lz4')
         self.assertEqual(create_call[create_call.index('--filter') + 1], 'AME')
