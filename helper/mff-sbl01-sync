@@ -315,6 +315,8 @@ def run_rsync(command, stdin_fd, report, grace=10.0):
         raise
     finally:
         sel.close()
+        proc.stdout.close()
+        proc.stderr.close()
     return code, cancelled
 
 
