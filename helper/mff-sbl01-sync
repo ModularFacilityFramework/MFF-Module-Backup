@@ -1,0 +1,389 @@
+#!/usr/bin/python3 -I
+"""Sync ONE Linux home folder to its copy on sbl01 with rsync, deleting from the
+copy what is gone from the source.
+
+Runs as root, started by the MFF module "backup" through sudo. It writes only
+inside <copy>/<folder>, and deletes only there.
+
+* No arguments and no options. The two base folders (the Linux homes and the
+  copy) and the mount point of sbl01 come from CONFIG, which only root can write.
+  The web page never sends a path: the backend writes one folder NAME on the
+  first line of standard input, and this program accepts it only if that folder
+  really is directly inside the configured source.
+* Refuses, and says why, when: the name is not a plain folder name; the source
+  folder is missing, not a real folder, unreadable or empty; sbl01 is not
+  mounted; the copy folder is missing or outside the mount; the copy holds a
+  name that differs from this one only by case; the copy's folder is a link.
+  Nothing is written or deleted in any of those cases.
+* One run at a time on the whole machine (LOCK), at idle disc priority and the
+  lowest CPU priority.
+* After "begin" it waits for the line "go": the backend has then compared the
+  two base folders with its own settings. Without it nothing is copied.
+* Stops when its standard input closes (cancel, or the backend went away): the
+  backend cannot kill a root process, so it holds that pipe open.
+* Copies new and changed files, symbolic links and hard links. Sets no owner and
+  no permissions (the share keeps none). Times are compared to 2 seconds. Stays
+  on the source's disc.
+
+Output, one JSON object per line:
+  {"type": "begin", "source": "...", "copy": "...", "folder": "..."}
+  {"type": "progress", "bytes": 1234, "files": 5, "percent": 40}
+  {"type": "problem", "line": "..."}        what rsync said about one file
+  {"type": "end", "code": 0, "cancelled": false, "notCopied": 0, "readErrors": 0, "deletesSkipped": false}
+  {"type": "refused", "reason": "source_empty"}
+Exit code: 0 after "end", 1 stopped, 3 refused, 75 another run is going, 78 setup.
+"""
+import errno
+import fcntl
+import json
+import os
+import re
+import resource
+import select
+import selectors
+import stat
+import subprocess
+import sys
+import time
+
+CONFIG = '/etc/mff-sbl01-sync.conf'
+LOCK = '/run/mff-sbl01-sync.lock'
+MOUNTINFO = '/proc/self/mountinfo'
+
+EXIT_OK, EXIT_STOPPED, EXIT_REFUSED, EXIT_BUSY, EXIT_CONFIG = 0, 1, 3, 75, 78
+DIR_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
+WAIT_FOR_BACKEND = 30.0
+PROGRESS_EVERY = 2.0
+MAX_PROBLEM_LINES = 500
+# rsync 24: some source files vanished while it ran. Not an error.
+RSYNC_OK = (0, 24)
+
+PROGRESS = re.compile(r'^\s*([\d,]+)\s+(\d+)%')
+TRANSFERRED = re.compile(r'xfr#(\d+)')
+
+
+class Refused(Exception):
+    """Nothing was done. The argument is the reason."""
+
+
+class Stopped(Exception):
+    """The caller went away."""
+
+
+def read_config(config, owner=0):
+    """key=value lines of a file that only `owner` can write."""
+    fd = os.open(config, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
+    with os.fdopen(fd, encoding='utf-8') as f:
+        st = os.fstat(f.fileno())
+        if not stat.S_ISREG(st.st_mode) or st.st_uid != owner or st.st_mode & 0o022:
+            raise ValueError('the settings file must be a plain file that only its owner can write')
+        values = {}
+        for line in f:
+            line = line.strip()
+            if line and not line.startswith('#'):
+                key, sep, value = line.partition('=')
+                if not sep:
+                    raise ValueError('the settings file has a line that is not key=value')
+                values[key.strip()] = value.strip()
+    for key in ('source', 'mount', 'copy'):
+        path = values.get(key, '')
+        if not path.startswith('/') or os.path.normpath(path) != path or path == '/':
+            raise ValueError(f'"{key}" must be a full folder path')
+    if not values['copy'].startswith(values['mount'] + '/'):
+        raise ValueError('"copy" must be inside "mount"')
+    values['bwlimit'] = int(values.get('bwlimit') or 0)
+    return values
+
+
+def mount_points(mountinfo):
+    with open(mountinfo, 'rb') as f:
+        raw = [line.split(b' ')[4] for line in f if line.count(b' ') > 5]
+    unescape = re.compile(rb'\\([0-7]{3})')
+    return {os.fsdecode(unescape.sub(lambda m: bytes([int(m[1], 8)]), p)) for p in raw}
+
+
+def plain_name(name):
+    """A folder name the share can store and that cannot point anywhere else."""
+    if not name or name in ('.', '..') or len(name.encode()) > 255 or any(c in name for c in '/\0\n\r'):
+        raise Refused('bad_name')
+    if '\\' in name:
+        raise Refused('name_not_storable')
+
+
+def first_entry(fd):
+    with os.scandir(fd) as entries:
+        for _ in entries:
+            return True
+    return False
+
+
+def check(name, cfg, mountinfo):
+    """Everything that must be true before anything is written. Raises Refused."""
+    plain_name(name)
+    try:
+        source_fd = os.open(cfg['source'], DIR_FLAGS)
+    except OSError:
+        raise Refused('source_missing')
+    try:
+        try:
+            st = os.stat(name, dir_fd=source_fd, follow_symlinks=False)
+        except FileNotFoundError:
+            raise Refused('source_missing')
+        except OSError:
+            raise Refused('source_unreadable')
+        if not stat.S_ISDIR(st.st_mode):
+            raise Refused('source_not_folder')
+        try:
+            fd = os.open(name, DIR_FLAGS, dir_fd=source_fd)
+        except OSError:
+            raise Refused('source_unreadable')
+        try:
+            if not first_entry(fd):
+                raise Refused('source_empty')
+        except OSError:
+            raise Refused('source_unreadable')
+        finally:
+            os.close(fd)
+        with os.scandir(source_fd) as entries:
+            if any(e.name != name and e.name.lower() == name.lower() for e in entries):
+                raise Refused('case_conflict')
+    finally:
+        os.close(source_fd)
+
+    # sbl01 itself, not an empty folder where it should be.
+    try:
+        mounted = cfg['mount'] in mount_points(mountinfo)
+    except OSError:
+        raise Refused('not_mounted')
+    if not mounted:
+        raise Refused('not_mounted')
+    try:
+        base_ok = stat.S_ISDIR(os.stat(cfg['copy']).st_mode)
+        inside = os.path.realpath(cfg['copy']).startswith(os.path.realpath(cfg['mount']) + '/')
+        names = os.listdir(cfg['copy'])
+    except OSError:
+        raise Refused('target_missing')
+    if not base_ok:
+        raise Refused('target_missing')
+    if not inside:
+        raise Refused('target_outside')
+    if any(n != name and n.lower() == name.lower() for n in names):
+        raise Refused('case_conflict')
+    try:
+        st = os.lstat(os.path.join(cfg['copy'], name))
+    except FileNotFoundError:
+        pass
+    except OSError:
+        raise Refused('target_unreadable')
+    else:
+        if not stat.S_ISDIR(st.st_mode):
+            raise Refused('target_not_folder')
+
+
+class Input:
+    """Lines from the backend, and the knowledge that it has closed the pipe."""
+
+    def __init__(self, fd):
+        self.fd = fd
+        self.buffer = b''
+
+    def line(self, timeout):
+        deadline = time.monotonic() + timeout
+        while b'\n' not in self.buffer:
+            left = deadline - time.monotonic()
+            if left <= 0 or not select.select([self.fd], [], [], left)[0]:
+                raise Stopped()
+            data = os.read(self.fd, 4096)
+            if not data:
+                raise Stopped()
+            self.buffer += data
+            if len(self.buffer) > 4096:
+                raise Refused('bad_name')
+        text, _, self.buffer = self.buffer.partition(b'\n')
+        try:
+            return text.decode('utf-8')
+        except UnicodeDecodeError:
+            raise Refused('bad_name')
+
+
+def lower_priority():
+    os.setpriority(os.PRIO_PROCESS, 0, 19)
+    subprocess.run(['/usr/bin/ionice', '-c', '3', '-p', str(os.getpid())], check=True,
+                   stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL)
+
+
+def rsync_command(rsync, cfg, name):
+    source = os.path.join(cfg['source'], name) + '/'
+    target = os.path.join(cfg['copy'], name) + '/'
+    command = [
+        rsync, '-rltH', '-x', '--no-perms', '--no-owner', '--no-group',
+        '--modify-window=2', '--delete', '--info=progress2', '--no-human-readable',
+    ]
+    if cfg['bwlimit'] > 0:
+        command.append(f'--bwlimit={cfg["bwlimit"]}')
+    return command + [source, target]
+
+
+class Report:
+    """What rsync said, as counts. Names go out as "problem" lines, for the log."""
+
+    def __init__(self, say):
+        self.say = say
+        self.not_copied = 0
+        self.read_errors = 0
+        self.deletes_skipped = False
+        self.sent = 0
+        self.bytes = 0
+        self.files = 0
+        self.percent = 0
+        self.last_progress = 0.0
+
+    def error_line(self, line):
+        line = line.strip()[:500]
+        if not line or line.startswith('rsync error:') or 'has vanished' in line:
+            return
+        if 'skipping file deletion' in line:
+            self.deletes_skipped = True
+        elif '[sender]' in line:
+            self.read_errors += 1
+        elif '[receiver]' in line or '[generator]' in line:
+            self.not_copied += 1
+        else:
+            return
+        if self.sent < MAX_PROBLEM_LINES:
+            self.sent += 1
+            self.say(type='problem', line=line)
+
+    def progress_line(self, line):
+        m = PROGRESS.match(line)
+        if not m:
+            self.error_line(line)  # rsync says some things on standard output
+            return
+        self.bytes = int(m[1].replace(',', ''))
+        self.percent = min(int(m[2]), 100)
+        x = TRANSFERRED.search(line)
+        if x:
+            self.files = int(x[1])
+        now = time.monotonic()
+        if now - self.last_progress >= PROGRESS_EVERY:
+            self.last_progress = now
+            self.say(type='progress', bytes=self.bytes, files=self.files, percent=self.percent)
+
+
+def run_rsync(command, stdin_fd, report, grace=10.0):
+    """Runs rsync; stops it when stdin closes. Returns (exit code, cancelled)."""
+    env = {'PATH': '/usr/bin:/bin', 'LC_ALL': 'C'}
+    proc = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                            env=env, close_fds=True)
+    sel = selectors.DefaultSelector()
+    sel.register(proc.stdout, selectors.EVENT_READ, 'out')
+    sel.register(proc.stderr, selectors.EVENT_READ, 'err')
+    sel.register(stdin_fd, selectors.EVENT_READ, 'in')
+    buffers = {'out': b'', 'err': b''}
+    cancelled = False
+    kill_at = None
+    open_pipes = 2
+    try:
+        while open_pipes:
+            for key, _ in sel.select(timeout=1.0):
+                kind = key.data
+                if kind == 'in':
+                    if os.read(stdin_fd, 4096) == b'':
+                        sel.unregister(stdin_fd)
+                        cancelled = True
+                        proc.terminate()
+                        kill_at = time.monotonic() + grace
+                    continue
+                data = os.read(key.fd, 65536)
+                if not data:
+                    sel.unregister(key.fileobj)
+                    open_pipes -= 1
+                    data = b'\n'
+                buffers[kind] += data
+                parts = re.split(rb'[\r\n]', buffers[kind])
+                buffers[kind] = parts.pop()
+                for part in parts:
+                    text = part.decode('utf-8', 'replace')
+                    (report.progress_line if kind == 'out' else report.error_line)(text)
+            if kill_at and time.monotonic() > kill_at:
+                proc.kill()
+                kill_at = None
+        code = proc.wait()
+    except BaseException:
+        proc.kill()
+        proc.wait()
+        raise
+    finally:
+        sel.close()
+    return code, cancelled
+
+
+def run(config=CONFIG, lock=LOCK, owner=0, mountinfo=MOUNTINFO, stdin_fd=0, rsync='/usr/bin/rsync',
+        priority=True, wait=WAIT_FOR_BACKEND):
+    lock_fd = os.open(lock, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+    try:
+        return _run(config, lock_fd, owner, mountinfo, stdin_fd, rsync, priority, wait)
+    finally:
+        os.close(lock_fd)  # also releases the lock
+
+
+def _run(config, lock_fd, owner, mountinfo, stdin_fd, rsync, priority, wait):
+    def say(**message):
+        print(json.dumps(message), flush=True)
+
+    try:
+        cfg = read_config(config, owner)
+    except (OSError, ValueError) as e:
+        print(f'mff-sbl01-sync: {e}', file=sys.stderr)
+        return EXIT_CONFIG
+
+    inp = Input(stdin_fd)
+    try:
+        name = inp.line(wait)
+    except Stopped:
+        return EXIT_STOPPED
+    except Refused as e:
+        say(type='refused', reason=str(e))
+        return EXIT_REFUSED
+
+    try:
+        fcntl.flock(lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        say(type='refused', reason='busy')
+        return EXIT_BUSY
+
+    try:
+        check(name, cfg, mountinfo)
+        say(type='begin', source=cfg['source'], copy=cfg['copy'], folder=name)
+        if inp.line(wait) != 'go':
+            return EXIT_STOPPED
+    except Refused as e:
+        say(type='refused', reason=str(e))
+        return EXIT_REFUSED
+    except Stopped:
+        return EXIT_STOPPED
+    except BrokenPipeError:
+        return EXIT_STOPPED
+
+    if priority:
+        lower_priority()
+    hard = resource.getrlimit(resource.RLIMIT_NOFILE)[1]
+    resource.setrlimit(resource.RLIMIT_NOFILE, (hard, hard))
+    report = Report(say)
+    try:
+        code, cancelled = run_rsync(rsync_command(rsync, cfg, name), stdin_fd, report)
+        say(type='end', code=code, cancelled=cancelled, notCopied=report.not_copied,
+            readErrors=report.read_errors, deletesSkipped=report.deletes_skipped)
+    except (BrokenPipeError, OSError) as e:
+        if isinstance(e, OSError) and e.errno == errno.ENOENT:
+            print('mff-sbl01-sync: rsync is not installed', file=sys.stderr)
+            return EXIT_CONFIG
+        os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
+        return EXIT_STOPPED
+    return EXIT_STOPPED if cancelled else EXIT_OK
+
+
+if __name__ == '__main__':
+    if len(sys.argv) > 1:
+        sys.exit('mff-sbl01-sync takes no arguments')
+    sys.exit(run())

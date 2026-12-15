@@ -1,0 +1,9 @@
+# /etc/mff-sbl01-sync.conf (root:root, 0644). key=value, full paths, no trailing slash.
+# source: the folder that holds the Linux home folders (as in MFF, Backup, Setup).
+# mount:  where sbl01 is mounted.
+# copy:   the folder inside it that holds the copies (as in MFF, Backup, Setup).
+source=/path/to/homes
+mount=/path/to/sbl01
+copy=/path/to/sbl01/linuxhomes
+# Optional: most KiB per second rsync may send. 0 or missing: no limit.
+bwlimit=0
