@@ -1,0 +1,239 @@
+#!/usr/bin/python3 -I
+"""Measure each folder directly under one base folder: disc space and files.
+
+Runs as root, started by the MFF module "backup" through sudo. Read-only: it
+lists folders and reads sizes; it opens no file and prints no name except those
+of the folders directly under the base folder.
+
+* No arguments. The base folder comes from CONFIG, which only root can write.
+* Follows no link, and does not leave the disc the base folder is on.
+* One run at a time (LOCK), at idle disc priority and the lowest CPU priority.
+* Stops when its standard input closes. The backend cannot kill a root process,
+  so it holds that pipe open: if the backend stops, the pipe closes.
+
+Output, one JSON object per line:
+  {"type": "begin", "base": "...", "folders": 2}
+  {"type": "folder", "name": "...", "bytes": 4096, "files": 1}
+  {"type": "failed", "name": "...", "reason": "unreadable"}
+  {"type": "end"}
+A folder is printed as "folder" only when all of it was counted.
+"""
+import errno
+import fcntl
+import json
+import os
+import re
+import resource
+import select
+import stat
+import subprocess
+import sys
+import time
+
+CONFIG = '/etc/mff-home-usage.conf'
+LOCK = '/run/mff-home-usage.lock'
+
+EXIT_OK, EXIT_STOPPED, EXIT_BUSY, EXIT_CONFIG = 0, 1, 75, 78
+DIR_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
+# The entry went away, or stopped being a folder, while we were counting.
+GONE = (errno.ENOENT, errno.ENOTDIR, errno.ELOOP)
+
+
+class Stopped(Exception):
+    """The caller went away: stop without reporting the current folder."""
+
+
+class Failed(Exception):
+    """This folder cannot be counted in full. The argument is the reason."""
+
+
+def read_base(config, owner=0):
+    """The base folder: the one line of a file that only `owner` can write."""
+    fd = os.open(config, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
+    with os.fdopen(fd, encoding='utf-8') as f:
+        st = os.fstat(f.fileno())
+        if not stat.S_ISREG(st.st_mode) or st.st_uid != owner or st.st_mode & 0o022:
+            raise ValueError('the settings file must be owned by root and writable only by root')
+        lines = [line.strip() for line in f]
+    lines = [line for line in lines if line and not line.startswith('#')]
+    if len(lines) != 1 or not lines[0].startswith('/') or os.path.normpath(lines[0]) != lines[0]:
+        raise ValueError('the settings file must hold one full folder path')
+    return lines[0]
+
+
+def mount_points():
+    with open('/proc/self/mountinfo', 'rb') as f:
+        raw = [line.split(b' ')[4] for line in f]
+    unescape = re.compile(rb'\\([0-7]{3})')
+    return {os.fsdecode(unescape.sub(lambda m: bytes([int(m[1], 8)]), p)) for p in raw}
+
+
+class Mounts:
+    """Mount points are recognised by path and never touched: a private or dead
+    one would fail or hang even for root."""
+
+    def __init__(self):
+        self.reload()
+
+    def reload(self):
+        self.paths = mount_points()
+        self.names = {os.path.basename(p) for p in self.paths}
+
+    def has(self, folder, name):
+        return name in self.names and os.path.join(folder, name) in self.paths
+
+
+def caller_watch(fd, every=1.0):
+    """A function that raises Stopped once `fd` is closed at the other end."""
+    last = time.monotonic()
+
+    def check():
+        nonlocal last
+        now = time.monotonic()
+        if now - last < every:
+            return
+        last = now
+        if select.select([fd], [], [], 0)[0] and os.read(fd, 4096) == b'':
+            raise Stopped()
+    return check
+
+
+def measure(base_fd, base, name, device, mounts, check):
+    """(bytes on disc, number of files) of one folder, complete or Failed."""
+    total = files = 0
+    linked = set()  # files with several names, so that each counts once
+
+    def open_folder(parent_fd, parent, child):
+        """Frame [fd, path, sub-folders still to do] after counting its files."""
+        nonlocal total, files
+        path = os.path.join(parent, child)
+        fd = os.open(child, DIR_FLAGS, dir_fd=parent_fd)
+        try:
+            st = os.fstat(fd)
+            if st.st_dev != device:
+                os.close(fd)
+                return None
+            total += st.st_blocks * 512
+            todo = []
+            with os.scandir(fd) as entries:
+                for n, entry in enumerate(entries):
+                    if n % 1000 == 0:
+                        check()
+                    if mounts.has(path, entry.name):
+                        continue
+                    try:
+                        st = entry.stat(follow_symlinks=False)
+                    except OSError as e:
+                        if e.errno in GONE:
+                            continue
+                        mounts.reload()  # mounted since we started?
+                        if mounts.has(path, entry.name):
+                            continue
+                        raise
+                    if st.st_dev != device:
+                        continue
+                    if stat.S_ISDIR(st.st_mode):
+                        todo.append(entry.name)
+                        continue
+                    if st.st_nlink > 1:
+                        if st.st_ino in linked:
+                            continue
+                        linked.add(st.st_ino)
+                    total += st.st_blocks * 512
+                    files += 1
+            return [fd, path, todo]
+        except BaseException:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+            raise
+
+    stack = []
+    try:
+        if mounts.has(base, name):
+            raise Failed('other_disc')
+        try:
+            frame = open_folder(base_fd, base, name)
+        except OSError as e:
+            if e.errno in GONE:
+                raise Failed('gone')
+            raise
+        if frame is None:
+            raise Failed('other_disc')
+        stack.append(frame)
+        while stack:
+            fd, path, todo = stack[-1]
+            if not todo:
+                os.close(fd)
+                stack.pop()
+                continue
+            try:
+                frame = open_folder(fd, path, todo.pop())
+            except OSError as e:
+                if e.errno in GONE:
+                    continue
+                raise
+            if frame:
+                stack.append(frame)
+    except OSError as e:
+        raise Failed('too_deep' if e.errno == errno.EMFILE else 'unreadable')
+    finally:
+        for frame in stack:
+            os.close(frame[0])
+    return total, files
+
+
+def lower_priority():
+    os.setpriority(os.PRIO_PROCESS, 0, 19)
+    subprocess.run(['/usr/bin/ionice', '-c', '3', '-p', str(os.getpid())], check=True,
+                   stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL)
+
+
+def run(config=CONFIG, lock=LOCK, owner=0, watch_every=1.0):
+    def say(**message):
+        print(json.dumps(message), flush=True)
+
+    try:
+        base = read_base(config, owner)
+        base_fd = os.open(base, DIR_FLAGS)
+    except (OSError, ValueError) as e:
+        print(f'mff-home-usage: {e}', file=sys.stderr)
+        return EXIT_CONFIG
+
+    lock_fd = os.open(lock, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+    try:
+        fcntl.flock(lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        print('mff-home-usage: already running', file=sys.stderr)
+        return EXIT_BUSY
+
+    lower_priority()
+    hard = resource.getrlimit(resource.RLIMIT_NOFILE)[1]
+    resource.setrlimit(resource.RLIMIT_NOFILE, (hard, hard))
+
+    device = os.fstat(base_fd).st_dev
+    with os.scandir(base_fd) as entries:
+        names = sorted(e.name for e in entries if e.is_dir(follow_symlinks=False))
+    mounts = Mounts()
+    check = caller_watch(sys.stdin.fileno(), watch_every)
+    try:
+        say(type='begin', base=base, folders=len(names))
+        for name in names:
+            try:
+                size, files = measure(base_fd, base, name, device, mounts, check)
+                say(type='folder', name=name, bytes=size, files=files)
+            except Failed as e:
+                say(type='failed', name=name, reason=str(e))
+        say(type='end')
+    except (Stopped, BrokenPipeError):
+        # Nobody reads the output any more: do not let Python try to flush it.
+        os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
+        return EXIT_STOPPED
+    return EXIT_OK
+
+
+if __name__ == '__main__':
+    if len(sys.argv) > 1:
+        sys.exit('mff-home-usage takes no arguments')
+    sys.exit(run())

@@ -18,9 +18,11 @@
 import React from 'react';
 import manifest from '../../module.manifest.json';
 import HomesTab from './HomesTab';
+import SetupTab from './SetupTab';
 
 const TABS = [
-  { key: 'homes', label: 'Home folders', component: HomesTab }
+  { key: 'homes', label: 'Home folders', component: HomesTab },
+  { key: 'setup', label: 'Setup', component: SetupTab }
 ];
 
 // Every tab key a user could have saved as their selected tab. Passed to

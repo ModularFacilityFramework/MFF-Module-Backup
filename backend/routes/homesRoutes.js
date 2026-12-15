@@ -1,61 +1,69 @@
-// Everything this module needs from core comes through coreApi (passed into
-// register() in ../index.js and down to here) - never via a relative require
-// into an mff-core checkout. See docs/MFF-Core_module-core-api.md for the full contract.
+// The Home folders tab and the Setup page. Access is core's, set on its Access
+// page: "homes" to look, "setup" (administrators and developers, unless granted
+// to others) to change anything.
 const express = require('express');
 const fail = require('../utils/fail');
 
-module.exports = function buildRouter(coreApi) {
+module.exports = function buildRouter(coreApi, store, service) {
   const router = express.Router();
+  const homes = [coreApi.authenticateToken, coreApi.requirePage('homes')];
+  const setup = [coreApi.authenticateToken, coreApi.requirePage('setup')];
 
-  // Access is core's, set on its Access page. Guard each route with the page it
-  // belongs to (module.manifest.json "pages"): with "accessLevels", core wants
-  // read for a GET and write for anything else. No role list of your own.
-  const homes = coreApi.requirePage('homes');
-
-  // GET /api/backup/things - needs read on the Home folders page
-  router.get('/things', coreApi.authenticateToken, homes, async (req, res) => {
-    let conn;
+  // GET /api/backup/homes - the saved figures. Counts nothing.
+  router.get('/homes', homes, async (req, res) => {
     try {
-      conn = await coreApi.pool.getConnection();
-      const rows = await conn.query(
-        'SELECT id, name, owner_id, created_at FROM backup_things WHERE owner_id = ? ORDER BY created_at DESC',
-        [req.user.id]
-      );
-      res.json(rows);
+      res.json(await service.overview());
     } catch (err) {
-      fail(res, 'Failed to fetch things', err);
-    } finally {
-      if (conn) conn.release();
+      fail(res, 'Failed to read the home folders', err);
     }
   });
 
-  // POST /api/backup/things - needs write on the Home folders page.
-  // Adding is a restricted action, so that page is NOT "openByDefault" in
-  // module.manifest.json: by default the module's users may only look, and may
-  // add once granted write. "openByDefault": true would let every one of them
-  // add. Never put a restricted action on such a page; if others should not
-  // even see it, put it on a page marked "admin": true.
-  router.post('/things', coreApi.authenticateToken, homes, async (req, res) => {
-    // req.body is undefined when a request sends no JSON.
-    const { name } = req.body || {};
-    if (!name) return res.status(400).json({ error: 'name is required' });
-
-    let conn;
+  // PUT /api/backup/homes/:id/housekeeping - { housekeeping: true | false }
+  router.put('/homes/:id/housekeeping', setup, async (req, res) => {
+    const { housekeeping } = req.body || {};
+    if (typeof housekeeping !== 'boolean') return res.status(400).json({ error: 'housekeeping must be true or false' });
     try {
-      conn = await coreApi.pool.getConnection();
-      const result = await conn.query(
-        'INSERT INTO backup_things (name, owner_id) VALUES (?, ?)',
-        [name, req.user.id]
-      );
-      // coreApi.pool is created with bigIntAsNumber/insertIdAsNumber (matching
-      // core's own pool config) - result.insertId is already a plain Number.
-      res.status(201).json({ id: result.insertId, name, owner_id: req.user.id });
+      if (!await store.setHousekeeping(Number(req.params.id) || 0, housekeeping)) {
+        return res.status(404).json({ error: 'This folder is not there any more' });
+      }
+      res.json({ housekeeping });
     } catch (err) {
-      fail(res, 'Failed to create thing', err);
-    } finally {
-      if (conn) conn.release();
+      fail(res, 'Failed to save the house-keeping mark', err);
     }
   });
+
+  router.get('/setup', setup, async (req, res) => {
+    try {
+      const { baseFolder, days, time } = await store.getSettings();
+      res.json({ baseFolder, days, time });
+    } catch (err) {
+      fail(res, 'Failed to read the settings', err);
+    }
+  });
+
+  // PUT /api/backup/setup - { baseFolder, days: [1..7], time: 'HH:MM' }
+  router.put('/setup', setup, async (req, res) => {
+    const { baseFolder, days, time } = req.body || {};
+    if (!Array.isArray(days) || !days.every(d => Number.isInteger(d) && d >= 1 && d <= 7)) {
+      return res.status(400).json({ error: 'days must be a list of weekdays, 1 to 7' });
+    }
+    if (typeof time !== 'string' || !/^([01]\d|2[0-3]):[0-5]\d$/.test(time)) {
+      return res.status(400).json({ error: 'time must be like 02:00' });
+    }
+    try {
+      const checked = await coreApi.serverFolders.check(baseFolder);
+      if (!checked.ok) return res.status(400).json({ error: checked.error });
+      if (checked.path.length > 255) return res.status(400).json({ error: 'The folder path is too long' });
+      const settings = { baseFolder: checked.path, days: [...new Set(days)].sort(), time };
+      await service.saveSettings(settings);
+      res.json(settings);
+    } catch (err) {
+      fail(res, 'Failed to save the settings', err);
+    }
+  });
+
+  // Folder names for core's folder picker on the Setup page.
+  router.get('/server-folders', coreApi.serverFolders.route('setup'));
 
   return router;
 };

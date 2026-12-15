@@ -1,0 +1,128 @@
+/* Core already pads the page by 8 px, and the tab names the page. Colours are
+   core's CSS variables only (never hex), so dark mode works by itself. */
+.note,
+.loading,
+.empty {
+  color: var(--ink-muted);
+  font-size: 13px;
+  margin: 0 0 8px;
+}
+
+.loading,
+.empty {
+  font-style: italic;
+}
+
+/* var(--danger) is for errors and delete only. */
+.error {
+  color: var(--danger);
+  font-size: 13px;
+  margin: 0 0 8px;
+}
+
+.warning {
+  color: var(--status-warn);
+  font-size: 11px;
+}
+
+.status {
+  font-size: 13px;
+  color: var(--ink);
+  margin: 0 0 4px;
+}
+
+.section {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ink);
+  margin: 16px 0 6px;
+}
+
+.table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+  color: var(--ink);
+}
+
+.table th,
+.table td {
+  padding: 6px 8px;
+  text-align: left;
+  border-bottom: 1px solid var(--line);
+}
+
+.table thead {
+  background-color: var(--surface-alt);
+}
+
+.table tbody tr:hover {
+  background-color: var(--surface-hover);
+}
+
+.table .number {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.muted {
+  color: var(--ink-muted);
+}
+
+.form {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 12px 16px;
+  align-items: center;
+  max-width: 760px;
+  font-size: 13px;
+  color: var(--ink);
+  margin-bottom: 12px;
+}
+
+.days label {
+  margin-right: 12px;
+  white-space: nowrap;
+}
+
+.form select {
+  background-color: var(--surface);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  padding: 4px;
+}
+
+.primary,
+.secondary {
+  font-size: 13px;
+  padding: 6px 14px;
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.primary {
+  background-color: var(--brand);
+  color: var(--on-chrome);
+  border: 1px solid var(--brand);
+}
+
+.primary:hover {
+  background-color: var(--brand-light);
+}
+
+.primary:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.secondary {
+  background-color: transparent;
+  color: var(--ink);
+  border: 1px solid var(--line);
+  margin-left: 8px;
+}
+
+.secondary:hover {
+  background-color: var(--surface-hover);
+}

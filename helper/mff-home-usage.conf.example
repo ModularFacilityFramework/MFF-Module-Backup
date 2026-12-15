@@ -1,0 +1,3 @@
+# /etc/mff-home-usage.conf (root:root, 0644). One line: the folder that holds the
+# home folders. It must be the same folder as in MFF, Backup, Setup.
+/path/to/homes

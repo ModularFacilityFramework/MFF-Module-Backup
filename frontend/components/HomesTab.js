@@ -1,84 +1,170 @@
-// The Home folders tab.
-// This is now the "Home folders" tab inside Dashboard.js - the module's actual
-// content, as opposed to Dashboard.js itself (the tab shell). It is the
-// sortable table with help tips. Only ever touches core through
-// the coreApi prop passed down from frontend/index.js's register() call -
-// never a direct import of anything under mff-core's own src/core/ tree. See
-// docs/MFF-Core_module-core-api.md for the contract.
-import React, { useEffect, useState } from 'react';
-import styles from '../styles/HomesTab.module.css';
+// The Home folders tab: one row per folder, people's homes apart from the
+// house-keeping folders. It shows saved figures only; opening it counts nothing.
+import React, { useCallback, useEffect, useState } from 'react';
+import styles from '../styles/Backup.module.css';
 import manifest from '../../module.manifest.json';
+import { formatSize, formatCount, serverError } from './format';
 
-// Unique per table (<moduleId>.<page>.<table>); core saves this table's sort
-// per user under `<this>.sort` - see "Sortable tables" in
-// docs/MFF-Core_module-core-api.md.
-const TABLE_KEY = `${manifest.id}.homes.things`;
+const NO_ACCOUNT = 'no account';
+const ownerOf = f => f.user_name || String(f.owner_uid);
+const nameOf = f => (f.user_name ? f.human_name : NO_ACCOUNT);
 
-// Raw values for sorting, never the formatted cell text. A date column gives
-// the raw date (Date, ISO text or milliseconds) with type 'date': never the
-// dd/MM/yyyy text, and never a sort of your own.
+// Raw values for sorting, never the formatted cell text.
 const COLUMNS = {
-  name: t => t.name,
-  added: { value: t => t.created_at, type: 'date' }
+  folder: f => f.folder_name,
+  owner: { value: ownerOf, type: 'text' },
+  name: nameOf,
+  size: { value: f => f.size_bytes, type: 'number' },
+  files: { value: f => f.file_count, type: 'number' },
+  measured: { value: f => f.measured_at, type: 'date' }
 };
-// Newest first, by the real date (the server's ORDER BY is on the same column).
-const DEFAULT_SORT = { column: 'added', direction: 'desc' };
+const DEFAULT_SORT = { column: 'folder', direction: 'asc' };
+const HEADERS = [
+  ['folder', 'Folder'], ['owner', 'User name'], ['name', 'Name'],
+  ['size', 'Size'], ['files', 'Files'], ['measured', 'Last measured']
+];
+const NUMBERS = ['size', 'files'];
 
-// Stand-in for a core without user help (before v0.1.303): it draws the
-// children unchanged.
+const FOLDER_PROBLEMS = {
+  unreadable: 'a part of it could not be read',
+  too_deep: 'its folders are nested too deeply',
+  other_disc: 'it is on another disc',
+  gone: 'it was removed during the count'
+};
+const COUNT_PROBLEMS = {
+  busy: 'another count was already running on the server',
+  helper_setup: 'the counting helper on the server is not set up correctly',
+  helper_missing: 'the counting helper on the server could not be started',
+  other_base: 'the counting helper on the server is set to another base folder',
+  not_saved: 'the figures could not be saved'
+};
+
+const REFRESH_MS = 30000; // only while a count is running
+
+// Stand-in for a core without user help (before v0.1.303).
 const NoHelpTip = ({ children }) => children || null;
 
-function HomesTab({ coreApi }) {
-  const { api, dates, useSortedRows } = coreApi;
+function FolderTable({ coreApi, folders, tableKey, onMark }) {
+  const { dates, useSortedRows } = coreApi;
   const { SortHeader } = coreApi.ui;
-  // Tips come from docs/help/<module id>/tips.md, under "## homes"
-  // (else "## common").
   const HelpTip = coreApi.ui.HelpTip || NoHelpTip;
-  const [things, setThings] = useState([]);
-  const [loading, setLoading] = useState(true);
+  const table = useSortedRows(folders, COLUMNS, {
+    rememberAs: `${manifest.id}.homes.${tableKey}`, defaultSort: DEFAULT_SORT
+  });
+
+  if (folders.length === 0) return <p className={styles.empty}>None.</p>;
+  return (
+    <table className={styles.table}>
+      <thead>
+        <tr>
+          {HEADERS.map(([key, label]) => (
+            <SortHeader key={key} table={table} column={key} label={label} className={NUMBERS.includes(key) ? styles.number : undefined}>
+              <HelpTip module={manifest.id} tab="homes" tipKey={key}>{label}</HelpTip>
+            </SortHeader>
+          ))}
+          {onMark && <th><HelpTip module={manifest.id} tab="homes" tipKey="housekeeping">House-keeping</HelpTip></th>}
+        </tr>
+      </thead>
+      <tbody>
+        {table.rows.map(f => (
+          <tr key={f.id}>
+            <td>{f.folder_name}</td>
+            <td>{ownerOf(f)}</td>
+            <td className={f.user_name ? undefined : styles.muted}>{nameOf(f)}</td>
+            <td className={styles.number}>{formatSize(f.size_bytes)}</td>
+            <td className={styles.number}>{formatCount(f.file_count)}</td>
+            <td>
+              {f.measured_at ? dates.formatDateTime(f.measured_at) : <span className={styles.muted}>not yet</span>}
+              {f.count_problem && (
+                <div className={styles.warning}>Last count failed: {FOLDER_PROBLEMS[f.count_problem] || 'unknown reason'}</div>
+              )}
+            </td>
+            {onMark && (
+              <td>
+                <input
+                  type="checkbox"
+                  aria-label={`${f.folder_name} is a house-keeping folder`}
+                  checked={f.housekeeping}
+                  onChange={e => onMark(f, e.target.checked)}
+                />
+              </td>
+            )}
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+}
+
+function countStatus(count, next, dates) {
+  const nextText = next ? ` Next count: ${dates.formatDateTime(next)}.` : ' No count is scheduled.';
+  if (!count) return `Not counted yet.${nextText}`;
+  if (count.state === 'running') {
+    return count.folders_total
+      ? `Counting now: ${count.folders_done + count.folders_failed} of ${count.folders_total} folders done.`
+      : 'Counting now.';
+  }
+  const started = dates.formatDateTime(count.started_at);
+  if (count.state === 'done') {
+    const failed = count.folders_failed ? ` ${count.folders_failed} could not be counted.` : '';
+    return `Last count finished ${dates.formatDateTime(count.finished_at)}.${failed}${nextText}`;
+  }
+  const why = count.state === 'failed' ? `failed: ${COUNT_PROBLEMS[count.reason] || 'unknown reason'}` : 'stopped before the end';
+  return `The count of ${started} ${why}. Each folder shows its last complete count.${nextText}`;
+}
+
+function HomesTab({ coreApi }) {
+  const { api, dates } = coreApi;
+  const access = coreApi.useModuleAccess(manifest.id);
+  // Marking a folder is a Setup right: administrators and developers, unless granted to others.
+  const mayMark = Boolean(access.pages && access.pages.includes('setup')) && (!access.canWrite || access.canWrite('setup'));
+  const [data, setData] = useState(null);
   const [error, setError] = useState('');
 
+  const load = useCallback(() => api.get('/backup/homes')
+    .then(res => { setData(res.data); setError(''); })
+    .catch(err => setError(serverError(err))), [api]);
+  useEffect(() => { load(); }, [load]);
+
+  const running = Boolean(data && data.lastCount && data.lastCount.state === 'running');
   useEffect(() => {
-    api.get('/backup/things')
-      .then(res => setThings(res.data))
-      .catch(err => setError(err.message))
-      .finally(() => setLoading(false));
-  }, [api]);
+    if (!running) return undefined;
+    const timer = setInterval(load, REFRESH_MS);
+    return () => clearInterval(timer);
+  }, [running, load]);
 
-  // Every table sorts through core's shared helper. The hook has to run before
-  // the early returns below.
-  const table = useSortedRows(things, COLUMNS, { rememberAs: TABLE_KEY, defaultSort: DEFAULT_SORT });
+  async function mark(folder, housekeeping) {
+    const show = value => setData(d => ({
+      ...d, folders: d.folders.map(f => (f.id === folder.id ? { ...f, housekeeping: value } : f))
+    }));
+    show(housekeeping);
+    try {
+      await api.put(`/backup/homes/${folder.id}/housekeeping`, { housekeeping });
+      setError('');
+    } catch (err) {
+      show(!housekeeping);
+      setError(serverError(err));
+    }
+  }
 
-  if (loading) return <div className={styles.loading}>Loading...</div>;
-  if (error) return <div className={styles.error}>{error}</div>;
-  if (things.length === 0) return <p className={styles.empty}>No things yet.</p>;
+  if (!data) return error ? <p className={styles.error}>{error}</p> : <p className={styles.loading}>Loading...</p>;
+  if (!data.baseFolderSet) {
+    return <p className={styles.empty}>No base folder is set. An administrator chooses it on the Setup tab.</p>;
+  }
 
+  const onMark = mayMark ? mark : null;
   return (
-    <div className={styles.container}>
-      <table className={styles.table}>
-        <thead>
-          <tr>
-            {/* A tip on a column header; SortHeader then needs a `label`. */}
-            <SortHeader table={table} column="name" label="Name">
-              <HelpTip module={manifest.id} tab="homes" tipKey="name">Name</HelpTip>
-            </SortHeader>
-            <SortHeader table={table} column="added" label="Added">
-              <HelpTip module={manifest.id} tab="homes" tipKey="added">Added</HelpTip>
-            </SortHeader>
-          </tr>
-        </thead>
-        <tbody>
-          {table.rows.map(t => (
-            <tr key={t.id}>
-              <td>{t.name}</td>
-              {/* Every date on screen goes through core's formatter (day month
-                  year) - never the raw API value. coreApi.dates needs core
-                  v0.1.247 or later; an older core shows no date at all. */}
-              <td>{dates ? dates.formatDate(t.created_at) : ''}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
+    <div>
+      {error && <p className={styles.error}>{error}</p>}
+      {!data.listOk && <p className={styles.error}>The base folder could not be read. This is the last list that was saved.</p>}
+      <p className={styles.status}>{countStatus(data.lastCount, data.nextCount, dates)}</p>
+      <p className={styles.note}>
+        Size is the disc space used, not the length of the files. A file with several names (hard links) is counted once.
+      </p>
+      <div className={styles.section}>People&apos;s home folders</div>
+      <FolderTable coreApi={coreApi} folders={data.folders.filter(f => !f.housekeeping)} tableKey="people" onMark={onMark} />
+      <div className={styles.section}>House-keeping folders</div>
+      <FolderTable coreApi={coreApi} folders={data.folders.filter(f => f.housekeeping)} tableKey="housekeeping" onMark={onMark} />
     </div>
   );
 }
