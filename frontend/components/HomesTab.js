@@ -1,18 +1,18 @@
-// Example component - delete/replace once this module has its own real UI.
-// This is now the "Overview" tab inside Dashboard.js - the module's actual
+// The Home folders tab.
+// This is now the "Home folders" tab inside Dashboard.js - the module's actual
 // content, as opposed to Dashboard.js itself (the tab shell). It is the
-// template's example of a sortable table with help tips. Only ever touches core through
+// sortable table with help tips. Only ever touches core through
 // the coreApi prop passed down from frontend/index.js's register() call -
 // never a direct import of anything under mff-core's own src/core/ tree. See
 // docs/MFF-Core_module-core-api.md for the contract.
 import React, { useEffect, useState } from 'react';
-import styles from '../styles/OverviewTab.module.css';
+import styles from '../styles/HomesTab.module.css';
 import manifest from '../../module.manifest.json';
 
 // Unique per table (<moduleId>.<page>.<table>); core saves this table's sort
 // per user under `<this>.sort` - see "Sortable tables" in
 // docs/MFF-Core_module-core-api.md.
-const TABLE_KEY = `${manifest.id}.overview.things`;
+const TABLE_KEY = `${manifest.id}.homes.things`;
 
 // Raw values for sorting, never the formatted cell text. A date column gives
 // the raw date (Date, ISO text or milliseconds) with type 'date': never the
@@ -28,10 +28,10 @@ const DEFAULT_SORT = { column: 'added', direction: 'desc' };
 // children unchanged.
 const NoHelpTip = ({ children }) => children || null;
 
-function OverviewTab({ coreApi }) {
+function HomesTab({ coreApi }) {
   const { api, dates, useSortedRows } = coreApi;
   const { SortHeader } = coreApi.ui;
-  // Tips come from docs/help/<module id>/tips.md, under "## overview"
+  // Tips come from docs/help/<module id>/tips.md, under "## homes"
   // (else "## common").
   const HelpTip = coreApi.ui.HelpTip || NoHelpTip;
   const [things, setThings] = useState([]);
@@ -39,7 +39,7 @@ function OverviewTab({ coreApi }) {
   const [error, setError] = useState('');
 
   useEffect(() => {
-    api.get('/example/things')
+    api.get('/backup/things')
       .then(res => setThings(res.data))
       .catch(err => setError(err.message))
       .finally(() => setLoading(false));
@@ -60,10 +60,10 @@ function OverviewTab({ coreApi }) {
           <tr>
             {/* A tip on a column header; SortHeader then needs a `label`. */}
             <SortHeader table={table} column="name" label="Name">
-              <HelpTip module={manifest.id} tab="overview" tipKey="name">Name</HelpTip>
+              <HelpTip module={manifest.id} tab="homes" tipKey="name">Name</HelpTip>
             </SortHeader>
             <SortHeader table={table} column="added" label="Added">
-              <HelpTip module={manifest.id} tab="overview" tipKey="added">Added</HelpTip>
+              <HelpTip module={manifest.id} tab="homes" tipKey="added">Added</HelpTip>
             </SortHeader>
           </tr>
         </thead>
@@ -83,4 +83,4 @@ function OverviewTab({ coreApi }) {
   );
 }
 
-export default OverviewTab;
+export default HomesTab;

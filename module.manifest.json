@@ -1,16 +1,16 @@
 {
-  "id": "example",
-  "label": "Example Module",
-  "version": "0.1.53",
-  "tablePrefix": "example_",
-  "mountPath": "/example",
+  "id": "backup",
+  "label": "Backup",
+  "version": "0.1.2",
+  "tablePrefix": "backup_",
+  "mountPath": "/backup",
   "backendEntry": "backend/index.js",
   "frontendEntry": "frontend/index.js",
   "accessLevels": true,
   "pages": [
     {
-      "key": "overview",
-      "label": "Overview"
+      "key": "homes",
+      "label": "Home folders"
     }
   ]
 }

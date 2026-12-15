@@ -1,14 +1,13 @@
 -- This module's own tables. No migrations, ever - this file is the single
 -- source of truth for this module's schema, edited directly (same rule as
 -- mff-core's own App_backend/install/schema.sql). Every table MUST be
--- prefixed with module.manifest.json's tablePrefix ("example_" by default -
--- rename both together if you rename the module).
+-- prefixed with module.manifest.json's tablePrefix ("backup_").
 --
 -- Imported by mff-core's own moduleDatabaseProvisioner.js, against this
 -- module's own dedicated database (mff_module_<id>) created for it at
 -- Install/Update time - see docs/coreApi.md's database section.
 
-CREATE TABLE IF NOT EXISTS example_things (
+CREATE TABLE IF NOT EXISTS backup_things (
   id BIGINT AUTO_INCREMENT PRIMARY KEY,
   name VARCHAR(255) NOT NULL,
   owner_id BIGINT NOT NULL,

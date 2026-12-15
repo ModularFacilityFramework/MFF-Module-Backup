@@ -1,8 +1,8 @@
 {
-  "name": "mff-module-template",
+  "name": "mff-module-backup",
   "version": "0.1.0",
   "private": true,
-  "description": "Reusable starting point for an MFF-core feature module - clone/copy this per new module, then rename.",
+  "description": "MFF-core module: backups of the facility storage, starting with the Linux home folders.",
   "engines": {
     "node": ">=20.0.0"
   },

@@ -9,7 +9,7 @@
 // docs/MFF-Core_module-ui-guide.md, "Theme and layout" and "Colours".
 //
 // Add a new tab here for every real page/section this module grows -
-// OverviewTab is this template's one example tab. A tab's key is also its page
+// HomesTab is the first one. A tab's key is also its page
 // key in module.manifest.json "pages" (lowercase, digits and _ only).
 //
 // Access is decided on core's Access page and nowhere else: this file only asks
@@ -17,10 +17,10 @@
 // your own for it - see README, "Access" (also how to check write access).
 import React from 'react';
 import manifest from '../../module.manifest.json';
-import OverviewTab from './OverviewTab';
+import HomesTab from './HomesTab';
 
 const TABS = [
-  { key: 'overview', label: 'Overview', component: OverviewTab }
+  { key: 'homes', label: 'Home folders', component: HomesTab }
 ];
 
 // Every tab key a user could have saved as their selected tab. Passed to
@@ -68,7 +68,7 @@ function Dashboard({ coreApi }) {
   // The selected tab is remembered per user (survives leaving the page, a
   // reload and a logout) - see "usePageState" in docs/MFF-Core_module-core-api.md.
   // Key shape: <moduleId>.<page>.<what>.
-  const [activeTab, setActiveTab] = usePageState(`${manifest.id}.dashboard.tab`, 'overview', TAB_KEYS);
+  const [activeTab, setActiveTab] = usePageState(`${manifest.id}.dashboard.tab`, 'homes', TAB_KEYS);
 
   if (loading) return <div style={noteStyle}>Loading...</div>;
   const tabs = TABS.filter(t => !pages || pages.includes(t.key));
