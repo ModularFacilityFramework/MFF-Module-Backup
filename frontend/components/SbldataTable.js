@@ -1,0 +1,130 @@
+// What is on sbl-data (a University file share), measured by file length. It
+// shows saved figures only; opening it counts nothing.
+import React, { useCallback, useEffect, useState } from 'react';
+import styles from '../styles/Backup.module.css';
+import manifest from '../../module.manifest.json';
+import { formatSize, formatCount, serverError } from './format';
+
+const GROUPS = { os_backup: 'os_backup', top: 'sbl-data' };
+const groupOf = i => i.group_name || GROUPS[i.kind] || '';
+const folderOf = i => i.folder_name || '(loose files)';
+
+// Raw values for sorting, never the formatted cell text.
+const COLUMNS = {
+  group: groupOf,
+  folder: folderOf,
+  user: i => i.user_name,
+  name: i => i.human_name,
+  size: { value: i => i.size_bytes, type: 'number' },
+  files: { value: i => i.file_count, type: 'number' },
+  measured: { value: i => i.measured_at, type: 'date' }
+};
+const DEFAULT_SORT = { column: 'group', direction: 'asc' };
+const HEADERS = [
+  ['group', 'Group'], ['folder', 'Folder'], ['user', 'User name'], ['name', 'Name'],
+  ['size', 'Size (file length)'], ['files', 'Files'], ['measured', 'Last measured']
+];
+const NUMBERS = ['size', 'files'];
+
+const FOLDER_PROBLEMS = {
+  unreadable: 'a part of it could not be read',
+  gone: 'it was removed during the count',
+  helper_missing: 'the counting program could not be started'
+};
+const COUNT_PROBLEMS = {
+  not_mounted: 'sbl-data was not mounted on the server',
+  list_failed: 'the list of folders could not be read'
+};
+
+const REFRESH_MS = 30000; // only while a count is running
+const NoHelpTip = ({ children }) => children || null;
+
+function countStatus(count, next, dates) {
+  const nextText = next ? ` Next count: ${dates.formatDateTime(next)}.` : ' No count is scheduled.';
+  if (!count) return `Not counted yet.${nextText}`;
+  if (count.state === 'running') {
+    return count.folders_total
+      ? `Counting now: ${count.folders_done + count.folders_failed} of ${count.folders_total} folders done.`
+      : 'Counting now.';
+  }
+  if (count.state === 'done') {
+    const failed = count.folders_failed ? ` ${count.folders_failed} could not be counted.` : '';
+    return `Last count finished ${dates.formatDateTime(count.finished_at)}.${failed}${nextText}`;
+  }
+  const why = count.state === 'failed' ? `failed: ${COUNT_PROBLEMS[count.reason] || 'unknown reason'}` : 'stopped before the end';
+  return `The count of ${dates.formatDateTime(count.started_at)} ${why}. Each folder shows its last complete count.${nextText}`;
+}
+
+function SbldataTable({ coreApi }) {
+  const { api, dates, useSortedRows } = coreApi;
+  const { SortHeader } = coreApi.ui;
+  const HelpTip = coreApi.ui.HelpTip || NoHelpTip;
+  const [data, setData] = useState(null);
+  const [error, setError] = useState('');
+  const table = useSortedRows(data ? data.items : [], COLUMNS, {
+    rememberAs: `${manifest.id}.homes.sbldata`, defaultSort: DEFAULT_SORT
+  });
+
+  const load = useCallback(() => api.get('/backup/sbldata')
+    .then(res => { setData(res.data); setError(''); })
+    .catch(err => setError(serverError(err))), [api]);
+  useEffect(() => { load(); }, [load]);
+
+  const running = Boolean(data && data.lastCount && data.lastCount.state === 'running');
+  useEffect(() => {
+    if (!running) return undefined;
+    const timer = setInterval(load, REFRESH_MS);
+    return () => clearInterval(timer);
+  }, [running, load]);
+
+  if (!data) return error ? <p className={styles.error}>{error}</p> : <p className={styles.loading}>Loading...</p>;
+  if (!data.baseFolderSet) {
+    return <p className={styles.empty}>The sbl-data folder is not set. An administrator chooses it on the Setup tab.</p>;
+  }
+
+  return (
+    <div>
+      {error && <p className={styles.error}>{error}</p>}
+      {!data.mounted && <p className={styles.error}>sbl-data is not mounted on the server at the moment. These are the last figures that were saved.</p>}
+      {data.mounted && !data.listOk && <p className={styles.error}>sbl-data could not be read. This is the last list that was saved.</p>}
+      <p className={styles.status}>{countStatus(data.lastCount, data.nextCount, dates)}</p>
+      <p className={styles.note}>
+        Size is the length of the files, not the disc space used: a network share does not report that reliably.
+        The share belongs to the University; the space left on it is theirs and is not shown here.
+      </p>
+      {data.items.length === 0 ? <p className={styles.empty}>None.</p> : (
+        <table className={styles.table}>
+          <thead>
+            <tr>
+              {HEADERS.map(([key, label]) => (
+                <SortHeader key={key} table={table} column={key} label={label} className={NUMBERS.includes(key) ? styles.number : undefined}>
+                  <HelpTip module={manifest.id} tab="homes" tipKey={`sbldata_${key}`}>{label}</HelpTip>
+                </SortHeader>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {table.rows.map(i => (
+              <tr key={i.id}>
+                <td>{groupOf(i)}</td>
+                <td className={i.folder_name ? undefined : styles.muted}>{folderOf(i)}</td>
+                <td>{i.user_name}</td>
+                <td>{i.human_name}</td>
+                <td className={styles.number}>{formatSize(i.size_bytes)}</td>
+                <td className={styles.number}>{formatCount(i.file_count)}</td>
+                <td>
+                  {i.measured_at ? dates.formatDateTime(i.measured_at) : <span className={styles.muted}>not yet</span>}
+                  {i.count_problem && (
+                    <div className={styles.warning}>Last count failed: {FOLDER_PROBLEMS[i.count_problem] || 'unknown reason'}. The figures are from an earlier count.</div>
+                  )}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+    </div>
+  );
+}
+
+export default SbldataTable;

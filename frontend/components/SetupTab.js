@@ -1,8 +1,10 @@
-// The Setup tab: which folder holds the home folders, and when they are counted.
+// The Setup tab: which folder holds the home folders, and when they are counted;
+// then the two shares (SharesSetup).
 import React, { useEffect, useState } from 'react';
 import styles from '../styles/Backup.module.css';
 import manifest from '../../module.manifest.json';
 import { serverError } from './format';
+import SharesSetup from './SharesSetup';
 
 const DAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
 const twoDigits = n => String(n).padStart(2, '0');
@@ -109,6 +111,7 @@ function SetupTab({ coreApi }) {
           onCancel={() => setChoosing(false)}
         />
       )}
+      <SharesSetup coreApi={coreApi} />
     </div>
   );
 }

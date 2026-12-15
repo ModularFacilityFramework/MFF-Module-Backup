@@ -126,3 +126,9 @@
 .secondary:hover {
   background-color: var(--surface-hover);
 }
+
+.table td button {
+  padding: 2px 12px;
+  margin: 0;
+  white-space: nowrap;
+}

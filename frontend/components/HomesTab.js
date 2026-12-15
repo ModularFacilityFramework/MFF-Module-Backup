@@ -1,9 +1,12 @@
-// The Home folders tab: one row per folder, people's homes apart from the
-// house-keeping folders. It shows saved figures only; opening it counts nothing.
+// The Home folders tab: the Linux homes (people's homes apart from the
+// house-keeping folders), then what is on sbl-data, then the copy on sbl01.
+// It shows saved figures only; opening it counts nothing.
 import React, { useCallback, useEffect, useState } from 'react';
 import styles from '../styles/Backup.module.css';
 import manifest from '../../module.manifest.json';
 import { formatSize, formatCount, serverError } from './format';
+import SbldataTable from './SbldataTable';
+import Sbl01Table from './Sbl01Table';
 
 const NO_ACCOUNT = 'no account';
 const ownerOf = f => f.user_name || String(f.owner_uid);
@@ -147,24 +150,35 @@ function HomesTab({ coreApi }) {
     }
   }
 
-  if (!data) return error ? <p className={styles.error}>{error}</p> : <p className={styles.loading}>Loading...</p>;
-  if (!data.baseFolderSet) {
-    return <p className={styles.empty}>No base folder is set. An administrator chooses it on the Setup tab.</p>;
+  const onMark = mayMark ? mark : null;
+  let homes;
+  if (!data) homes = error ? <p className={styles.error}>{error}</p> : <p className={styles.loading}>Loading...</p>;
+  else if (!data.baseFolderSet) {
+    homes = <p className={styles.empty}>No base folder is set. An administrator chooses it on the Setup tab.</p>;
+  } else {
+    homes = (
+      <div>
+        {error && <p className={styles.error}>{error}</p>}
+        {!data.listOk && <p className={styles.error}>The base folder could not be read. This is the last list that was saved.</p>}
+        <p className={styles.status}>{countStatus(data.lastCount, data.nextCount, dates)}</p>
+        <p className={styles.note}>
+          Size is the disc space used, not the length of the files. A file with several names (hard links) is counted once.
+        </p>
+        <div className={styles.section}>People&apos;s home folders</div>
+        <FolderTable coreApi={coreApi} folders={data.folders.filter(f => !f.housekeeping)} tableKey="people" onMark={onMark} />
+        <div className={styles.section}>House-keeping folders</div>
+        <FolderTable coreApi={coreApi} folders={data.folders.filter(f => f.housekeeping)} tableKey="housekeeping" onMark={onMark} />
+      </div>
+    );
   }
 
-  const onMark = mayMark ? mark : null;
   return (
     <div>
-      {error && <p className={styles.error}>{error}</p>}
-      {!data.listOk && <p className={styles.error}>The base folder could not be read. This is the last list that was saved.</p>}
-      <p className={styles.status}>{countStatus(data.lastCount, data.nextCount, dates)}</p>
-      <p className={styles.note}>
-        Size is the disc space used, not the length of the files. A file with several names (hard links) is counted once.
-      </p>
-      <div className={styles.section}>People&apos;s home folders</div>
-      <FolderTable coreApi={coreApi} folders={data.folders.filter(f => !f.housekeeping)} tableKey="people" onMark={onMark} />
-      <div className={styles.section}>House-keeping folders</div>
-      <FolderTable coreApi={coreApi} folders={data.folders.filter(f => f.housekeeping)} tableKey="housekeeping" onMark={onMark} />
+      {homes}
+      <div className={styles.section}>sbl-data</div>
+      <SbldataTable coreApi={coreApi} />
+      <div className={styles.section}>sbl01: copy of the Linux home folders</div>
+      <Sbl01Table coreApi={coreApi} mayAct={mayMark} />
     </div>
   );
 }

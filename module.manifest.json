@@ -1,7 +1,7 @@
 {
   "id": "backup",
   "label": "Backup",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "tablePrefix": "backup_",
   "mountPath": "/backup",
   "backendEntry": "backend/index.js",
