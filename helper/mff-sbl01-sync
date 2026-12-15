@@ -296,7 +296,7 @@ def rsync_command(rsync, cfg, name, exclude_file=None):
     target = os.path.join(cfg['copy'], name) + '/'
     command = [
         rsync, '-rltH', '-x', '--no-perms', '--no-owner', '--no-group',
-        '--modify-window=2', '--delete', '--info=progress2', '--no-human-readable',
+        '--modify-window=2', '--omit-link-times', '--delete', '--info=progress2', '--no-human-readable',
     ]
     if cfg['bwlimit'] > 0:
         command.append(f'--bwlimit={cfg["bwlimit"]}')

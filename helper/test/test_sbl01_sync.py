@@ -155,9 +155,9 @@ class Copying(Setup):
         self.sync('my home', rsync=fake)
         args = open(record).read().split('\n')[:-1]
         self.assertEqual(args[-2:], [os.path.join(self.source, 'my home') + '/', os.path.join(self.copy, 'my home') + '/'])
-        for wanted in ('--delete', '--no-perms', '--no-owner', '--no-group', '--modify-window=2', '-x', '--bwlimit=500'):
+        for wanted in ('--delete', '--no-perms', '--no-owner', '--no-group', '--modify-window=2', '--omit-link-times', '-x', '--bwlimit=500'):
             self.assertIn(wanted, args)
-        self.assertEqual(len(args), 12)
+        self.assertEqual(len(args), 13)
         self.assertFalse([a for a in args if a in ('--ignore-errors', '--force', '-p', '-o', '-g', '-a')])
 
     def test_a_folder_name_with_a_space_or_a_dash(self):
