@@ -1,0 +1,35 @@
+{
+  "extends": ["react-app"],
+  "rules": {
+    "no-restricted-imports": [
+      "error",
+      {
+        "patterns": [
+          {
+            "group": ["**/mff-core/**", "**/MFF-core/**"],
+            "message": "This module repo must never import from an mff-core checkout directly. Everything this module needs from core comes through coreApi (see docs/MFF-Core_module-core-api.md) - if something's missing from it, that's a coreApi gap to raise, not a reason to reach across repos."
+          }
+        ]
+      }
+    ],
+    "no-restricted-syntax": [
+      "error",
+      {
+        "selector": "CallExpression[callee.property.name=/^(toLocaleDateString|toLocaleTimeString|toDateString|toTimeString|toUTCString)$/]",
+        "message": "Dates on screen are always day month year, never a browser/locale default. Use coreApi.dates, e.g. formatDate / formatDateTime (see README, Dates)."
+      },
+      {
+        "selector": "CallExpression[callee.property.name='toLocaleString'][callee.object.type='NewExpression'][callee.object.callee.name='Date']",
+        "message": "Dates on screen are always day month year, never a browser/locale default. Use coreApi.dates.formatDateTime (see README, Dates)."
+      },
+      {
+        "selector": "MemberExpression[object.name='Intl'][property.name='DateTimeFormat']",
+        "message": "Dates on screen are always day month year. Use coreApi.dates, not your own formatter (see README, Dates)."
+      },
+      {
+        "selector": "JSXOpeningElement[name.name='input'] > JSXAttribute[name.name='type'] > Literal[value=/^(date|datetime-local|month|week)$/]",
+        "message": "Native date inputs follow the browser's locale. Use coreApi.ui.DateInput / DateTimeInput; core has no month or week box (see README, Dates)."
+      }
+    ]
+  }
+}

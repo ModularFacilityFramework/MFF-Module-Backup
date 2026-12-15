@@ -1,0 +1,34 @@
+.container {
+  /* No padding or page heading here on purpose - core already pads the page
+     by 8 px, and the tab names the page. Colours are core's CSS variables
+     only (never hex), so dark mode works without any change. */
+}
+
+.loading,
+.empty {
+  color: var(--ink-muted);
+  font-style: italic;
+}
+
+/* var(--danger) is for errors and delete only. */
+.error {
+  color: var(--danger);
+}
+
+.table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+  color: var(--ink);
+}
+
+.table th,
+.table td {
+  padding: 6px 8px;
+  text-align: left;
+  border-bottom: 1px solid var(--line);
+}
+
+.table thead {
+  background-color: var(--surface-alt);
+}

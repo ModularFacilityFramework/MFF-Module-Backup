@@ -1,0 +1,22 @@
+node_modules/
+# A module has no .env (config comes from coreApi.getModuleConfig()); this only
+# stops a stray one from ever being committed.
+/.env
+*.log
+npm-debug.log*
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+.claude/*
+!.claude/settings.json
+*.swp
+*.swo
+coverage/
+*.tmp
+*.temp
+
+# Claude Code files - local to this machine, never committed
+CLAUDE.md
+CLAUDE.local.md
+.claude/
