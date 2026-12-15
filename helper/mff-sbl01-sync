@@ -21,6 +21,11 @@ inside <copy>/<folder>, and deletes only there.
   two base folders with its own settings. Without it nothing is copied.
 * Stops when its standard input closes (cancel, or the backend went away): the
   backend cannot kill a root process, so it holds that pipe open.
+* Names inside the home that differ only by case (`Case` and `case` in one folder)
+  would end up as ONE file on the share, the second silently replacing the first.
+  They are found before rsync starts: in each such group the name that sorts first
+  (by its bytes) is copied, on every run, and the others are left out of the
+  copy, counted as not copied and named in a "problem" line.
 * Copies new and changed files, symbolic links and hard links. Sets no owner and
   no permissions (the share keeps none). Times are compared to 2 seconds. Stays
   on the source's disc.
@@ -44,6 +49,7 @@ import selectors
 import stat
 import subprocess
 import sys
+import tempfile
 import time
 
 CONFIG = '/etc/mff-sbl01-sync.conf'
@@ -180,6 +186,79 @@ def check(name, cfg, mountinfo):
             raise Refused('target_not_folder')
 
 
+def lower_name(name):
+    return name.lower()
+
+
+def count_files(path):
+    """Everything that is not a folder, under `path`; at least 1 (the entry itself)."""
+    total = 0
+    todo = [path]
+    while todo:
+        try:
+            with os.scandir(todo.pop()) as entries:
+                for e in entries:
+                    if e.is_dir(follow_symlinks=False):
+                        todo.append(e.path)
+                    else:
+                        total += 1
+        except OSError:
+            pass
+    return max(total, 1)
+
+
+def find_clashes(root, stdin_fd=None):
+    """Names that differ only by case inside one folder of `root`.
+
+    Returns [(relative folder, kept name, [(left out name, files left out)])].
+    The kept name is the first by bytes, so the same one wins on every run.
+    Stays on the disc of `root` and follows no link, as rsync does here.
+    """
+    device = os.stat(root).st_dev
+    found = []
+    todo = [(root, '')]
+    seen = 0
+    while todo:
+        folder, rel = todo.pop()
+        try:
+            with os.scandir(folder) as entries:
+                names = []
+                for e in entries:
+                    seen += 1
+                    if stdin_fd is not None and seen % 2000 == 0 and select.select([stdin_fd], [], [], 0)[0]:
+                        if os.read(stdin_fd, 4096) == b'':
+                            raise Stopped()
+                    names.append(e)
+        except OSError:
+            continue  # rsync reports what it cannot read
+        groups = {}
+        for e in names:
+            groups.setdefault(lower_name(e.name), []).append(e)
+        skip = set()
+        for group in groups.values():
+            if len(group) > 1:
+                group.sort(key=lambda e: os.fsencode(e.name))
+                kept, others = group[0], group[1:]
+                found.append((rel, kept.name, [(o.name, count_files(o.path) if o.is_dir(follow_symlinks=False) else 1)
+                                               for o in others]))
+                skip.update(o.name for o in others)
+        for e in names:
+            if e.name in skip or not e.is_dir(follow_symlinks=False):
+                continue
+            try:
+                if e.stat(follow_symlinks=False).st_dev == device:
+                    todo.append((e.path, rel + '/' + e.name if rel else e.name))
+            except OSError:
+                pass
+    return found
+
+
+def exclude_pattern(rel, name):
+    """An rsync pattern for exactly this path, relative to the folder being copied."""
+    path = '/' + (rel + '/' if rel else '') + name
+    return ''.join('\\' + c if c in '\\*?[' else c for c in path)
+
+
 class Input:
     """Lines from the backend, and the knowledge that it has closed the pipe."""
 
@@ -212,7 +291,7 @@ def lower_priority():
                    stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL)
 
 
-def rsync_command(rsync, cfg, name):
+def rsync_command(rsync, cfg, name, exclude_file=None):
     source = os.path.join(cfg['source'], name) + '/'
     target = os.path.join(cfg['copy'], name) + '/'
     command = [
@@ -221,6 +300,8 @@ def rsync_command(rsync, cfg, name):
     ]
     if cfg['bwlimit'] > 0:
         command.append(f'--bwlimit={cfg["bwlimit"]}')
+    if exclude_file:
+        command += ['--from0', f'--exclude-from={exclude_file}']
     return command + [source, target]
 
 
@@ -238,6 +319,11 @@ class Report:
         self.percent = 0
         self.last_progress = 0.0
 
+    def problem(self, line):
+        if self.sent < MAX_PROBLEM_LINES:
+            self.sent += 1
+            self.say(type='problem', line=line[:500])
+
     def error_line(self, line):
         line = line.strip()[:500]
         if not line or line.startswith('rsync error:') or 'has vanished' in line:
@@ -250,9 +336,7 @@ class Report:
             self.not_copied += 1
         else:
             return
-        if self.sent < MAX_PROBLEM_LINES:
-            self.sent += 1
-            self.say(type='problem', line=line)
+        self.problem(line)
 
     def progress_line(self, line):
         m = PROGRESS.match(line)
@@ -321,15 +405,15 @@ def run_rsync(command, stdin_fd, report, grace=10.0):
 
 
 def run(config=CONFIG, lock=LOCK, owner=0, mountinfo=MOUNTINFO, stdin_fd=0, rsync='/usr/bin/rsync',
-        priority=True, wait=WAIT_FOR_BACKEND):
+        priority=True, wait=WAIT_FOR_BACKEND, tmpdir='/run'):
     lock_fd = os.open(lock, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
     try:
-        return _run(config, lock_fd, owner, mountinfo, stdin_fd, rsync, priority, wait)
+        return _run(config, lock_fd, owner, mountinfo, stdin_fd, rsync, priority, wait, tmpdir)
     finally:
         os.close(lock_fd)  # also releases the lock
 
 
-def _run(config, lock_fd, owner, mountinfo, stdin_fd, rsync, priority, wait):
+def _run(config, lock_fd, owner, mountinfo, stdin_fd, rsync, priority, wait, tmpdir):
     def say(**message):
         print(json.dumps(message), flush=True)
 
@@ -372,8 +456,26 @@ def _run(config, lock_fd, owner, mountinfo, stdin_fd, rsync, priority, wait):
     hard = resource.getrlimit(resource.RLIMIT_NOFILE)[1]
     resource.setrlimit(resource.RLIMIT_NOFILE, (hard, hard))
     report = Report(say)
+    excluded = None
     try:
-        code, cancelled = run_rsync(rsync_command(rsync, cfg, name), stdin_fd, report)
+        try:
+            clashes = find_clashes(os.path.join(cfg['source'], name), stdin_fd)
+        except Stopped:
+            say(type='end', code=-1, cancelled=True, notCopied=0, readErrors=0, deletesSkipped=False)
+            return EXIT_STOPPED
+        patterns = []
+        for rel, kept, left_out in clashes:
+            for other, files in left_out:
+                patterns.append(exclude_pattern(rel, other))
+                report.not_copied += files
+                report.problem(f'names differ only by case in "{rel or "."}": copied "{kept}", not copied "{other}"'
+                               + (f' ({files} files)' if files > 1 else ''))
+        if patterns:
+            fd, excluded = tempfile.mkstemp(prefix='mff-sbl01-', dir=tmpdir)
+            with os.fdopen(fd, 'wb') as f:
+                for pattern in patterns:
+                    f.write(os.fsencode(pattern) + b'\0')
+        code, cancelled = run_rsync(rsync_command(rsync, cfg, name, excluded), stdin_fd, report)
         say(type='end', code=code, cancelled=cancelled, notCopied=report.not_copied,
             readErrors=report.read_errors, deletesSkipped=report.deletes_skipped)
     except (BrokenPipeError, OSError) as e:
@@ -382,6 +484,9 @@ def _run(config, lock_fd, owner, mountinfo, stdin_fd, rsync, priority, wait):
             return EXIT_CONFIG
         os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
         return EXIT_STOPPED
+    finally:
+        if excluded:
+            os.unlink(excluded)
     return EXIT_STOPPED if cancelled else EXIT_OK
 
 

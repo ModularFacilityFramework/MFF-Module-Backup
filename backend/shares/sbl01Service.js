@@ -141,8 +141,8 @@ module.exports = function createSbl01Service({
     const counts = { notCopied, readErrors, deletesSkipped };
     if (cancelled) return { state: 'cancelled', ...counts, complete: false };
     if (deletesSkipped || readErrors > 0) return { state: 'read_error', ...counts, complete: false };
-    if (code === 0 || code === 24) return { state: 'done', ...counts, complete: true };
-    if (code === 23 && notCopied > 0) return { state: 'done_notcopied', ...counts, complete: true };
+    if ((code === 0 || code === 24) && notCopied === 0) return { state: 'done', ...counts, complete: true };
+    if ((code === 0 || code === 24 || code === 23) && notCopied > 0) return { state: 'done_notcopied', ...counts, complete: true };
     return { state: 'failed', reason: `rsync_${code}`, ...counts, complete: false };
   }
 

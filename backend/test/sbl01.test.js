@@ -85,7 +85,7 @@ from importlib.machinery import SourceFileLoader
 sys.dont_write_bytecode = True
 l = SourceFileLoader('h', ${JSON.stringify(HELPER)})
 m = importlib.util.module_from_spec(importlib.util.spec_from_loader('h', l)); l.exec_module(m)
-sys.exit(m.run(${JSON.stringify(conf)}, ${JSON.stringify(path.join(dir, 'lock'))}, ${process.getuid()}, ${JSON.stringify(info)}, 0, ${JSON.stringify(rsync)}, priority=False))`;
+sys.exit(m.run(${JSON.stringify(conf)}, ${JSON.stringify(path.join(dir, 'lock'))}, ${process.getuid()}, ${JSON.stringify(info)}, 0, ${JSON.stringify(rsync)}, priority=False, tmpdir=${JSON.stringify(dir)}))`;
   return ['python3', '-c', code];
 }
 
@@ -282,6 +282,29 @@ exit 23`);
     assert.deepEqual(anna.lastSyncAt, now);
     assert.equal(logged.filter(l => l.includes('bad\\name') || l.includes('bad\\two')).length, 2);
     assert.equal(JSON.stringify(anna).includes('bad'), false);
+  } finally {
+    console.error = original;
+  }
+});
+
+test('names that differ only by case inside a home: one wins every time, the other is counted and logged', async () => {
+  put(path.join(homesBase, 'anna/Case'), 'one');
+  put(path.join(homesBase, 'anna/case'), 'two');
+  const logged = [];
+  const original = console.error;
+  console.error = (...args) => logged.push(args.join(' '));
+  try {
+    const s = service();
+    for (let i = 0; i < 2; i += 1) { // twice: the same one wins
+      await s.requestSync('anna', 'u');
+      await s.idle();
+      const anna = await row(s, 'anna');
+      assert.deepEqual([anna.run.state, anna.run.notCopied], ['done_notcopied', 1]);
+      assert.deepEqual(anna.lastSyncAt, now);
+      assert.deepEqual(ls(path.join(copy, 'anna')), ['Case', 'a', 'sub/b']);
+      assert.equal(fs.readFileSync(path.join(copy, 'anna/Case'), 'utf8'), 'one');
+    }
+    assert.equal(logged.filter(l => l.includes('copied "Case", not copied "case"')).length, 2);
   } finally {
     console.error = original;
   }

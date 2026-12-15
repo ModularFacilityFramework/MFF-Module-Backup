@@ -75,7 +75,7 @@ class Setup(unittest.TestCase):
             os.close(w)
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
-            code = sync.run(self.conf, lock or self.lock, os.getuid(), self.mountinfo, r, rsync, priority=priority, wait=5)
+            code = sync.run(self.conf, lock or self.lock, os.getuid(), self.mountinfo, r, rsync, priority=priority, wait=5, tmpdir=self.tmp)
         os.close(r)
         if close_after is None and go:
             os.close(w)
@@ -237,6 +237,84 @@ class Copying(Setup):
     def test_it_runs_at_low_priority(self):
         self.home('anna', ['a'])
         self.assertEqual(self.sync('anna', priority=True)[0], 0)
+
+
+class CaseClashes(Setup):
+    """Names that differ only by case would be ONE file on the share: the second would silently replace the first."""
+
+    def clash_home(self, names):
+        for rel, text in names:
+            self.put(os.path.join(self.source, 'anna', rel), text)
+
+    def problems(self, messages):
+        return [m['line'] for m in messages if m['type'] == 'problem']
+
+    def test_one_wins_the_other_is_counted_and_logged(self):
+        self.clash_home([('docs/case', 'two'), ('docs/Case', 'one'), ('docs/other', 'o'), ('top', 't')])
+        code, messages = self.sync('anna')
+        end = messages[-1]
+        self.assertEqual((code, end['code'], end['notCopied'], end['readErrors']), (0, 0, 1, 0))
+        self.assertEqual(self.ls(os.path.join(self.copy, 'anna')), ['docs/Case', 'docs/other', 'top'])
+        self.assertEqual(open(os.path.join(self.copy, 'anna', 'docs', 'Case')).read(), 'one')  # the first by bytes
+        self.assertEqual(self.problems(messages), ['names differ only by case in "docs": copied "Case", not copied "case"'])
+        self.assertEqual(os.listdir(os.path.join(self.source, 'anna', 'docs')).count('case'), 1)  # the source is untouched
+
+    def test_the_same_one_wins_on_every_run_whatever_the_listing_order(self):
+        for order in (('Case', 'case'), ('case', 'Case'), ('CASE', 'Case', 'case')):
+            fresh = os.path.join(self.source, 'anna')
+            if os.path.exists(fresh):
+                import shutil
+                shutil.rmtree(fresh)
+                shutil.rmtree(os.path.join(self.copy, 'anna'), ignore_errors=True)
+            for name in order:
+                self.put(os.path.join(fresh, name), name)
+            code, messages = self.sync('anna')
+            self.assertEqual(self.ls(os.path.join(self.copy, 'anna')), [min(order)], order)  # first by bytes: capitals sort before small letters
+            self.assertEqual(messages[-1]['notCopied'], len(order) - 1)
+        self.sync('anna')
+        self.assertEqual(self.ls(os.path.join(self.copy, 'anna')), ['CASE'])  # and again, with a copy already there
+
+    def test_folders_that_clash_leave_out_everything_inside_the_other(self):
+        self.clash_home([('Dir/a', '1'), ('Dir/b', '2'), ('dir/x', '3'), ('dir/y', '4'), ('dir/sub/z', '5'), ('keep', 'k')])
+        code, messages = self.sync('anna')
+        self.assertEqual(self.ls(os.path.join(self.copy, 'anna')), ['Dir/a', 'Dir/b', 'keep'])
+        self.assertEqual(messages[-1]['notCopied'], 3)
+        self.assertEqual(self.problems(messages), ['names differ only by case in ".": copied "Dir", not copied "dir" (3 files)'])
+
+    def test_a_name_with_pattern_characters_is_left_out_exactly(self):
+        self.clash_home([('[a]*', '1'), ('[A]*', '2'), ('a?b', '3'), ('A?B', '4'), ('axb', '5'), ('a', '6'), ('b', '7')])
+        code, messages = self.sync('anna')
+        self.assertEqual(messages[-1]['notCopied'], 2)
+        self.assertEqual(self.ls(os.path.join(self.copy, 'anna')), ['A?B', '[A]*', 'a', 'axb', 'b'])  # other names are not caught
+
+    def test_clashes_are_found_deep_but_not_across_folders_or_on_other_discs(self):
+        self.clash_home([('a/b/c/Clash', '1'), ('a/b/c/clash', '2'), ('x/same', '3'), ('y/SAME', '4'), ('Same', '5')])
+        code, messages = self.sync('anna')
+        self.assertEqual(messages[-1]['notCopied'], 1)  # only the one inside a/b/c
+        self.assertEqual(self.ls(os.path.join(self.copy, 'anna')), ['Same', 'a/b/c/Clash', 'x/same', 'y/SAME'])
+
+    def test_a_clash_and_a_read_error_together(self):
+        self.clash_home([('Case', '1'), ('case', '2')])
+        fake = self.fake_rsync(
+            'printf "%s\\n" \'rsync: [sender] opendir "/h/anna/z" failed: Permission denied (13)\' >&2\n'
+            'printf "%s\\n" \'IO error encountered -- skipping file deletion\' >&2\nexit 23')
+        end = self.sync('anna', rsync=fake)[1][-1]
+        self.assertEqual((end['notCopied'], end['readErrors'], end['deletesSkipped']), (1, 1, True))
+
+    def test_cancelled_while_looking_for_clashes_copies_nothing(self):
+        for i in range(30):
+            self.put(os.path.join(self.source, 'anna', f'f{i}'))
+        marker = os.path.join(self.tmp, 'started')
+        fake = self.fake_rsync(f'touch {marker}')
+        r, w = os.pipe()
+        os.write(w, b'anna\ngo\n')
+        os.close(w)  # the backend is gone at once
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = sync.run(self.conf, self.lock, os.getuid(), self.mountinfo, r, fake, priority=False, wait=5, tmpdir=self.tmp)
+        os.close(r)
+        self.assertEqual(code, sync.EXIT_STOPPED)
+        self.assertFalse(os.path.exists(marker))
 
 
 class Refusals(Setup):
