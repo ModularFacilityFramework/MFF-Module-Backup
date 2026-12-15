@@ -10,6 +10,7 @@ const createStore = require('../homes/store');
 const createHomesService = require('../homes/service');
 const startCounter = require('../homes/counter');
 const { listFolders, parsePasswd } = require('../homes/folders');
+const { readConfiguredBase } = require('../homes/configuredBase');
 const buildRouter = require('../routes/homesRoutes');
 
 const HELPER = path.join(__dirname, '../../helper/mff-home-usage');
@@ -68,6 +69,7 @@ function serviceWith(command, options = {}) {
     clock: () => now,
     listFolders: folder => listFolders(folder, accounts),
     startCounter: (folder, handlers) => startCounter(folder, handlers, command),
+    configuredBase: () => null, // not this machine's own /etc file
     ...options
   });
 }
@@ -111,7 +113,6 @@ test('an unfinished or failed count leaves good figures alone', async () => {
 
 test('why a count could not run', async () => {
   const cases = [
-    [fakeHelper([], { code: 75 }), 'busy'],
     [fakeHelper([], { code: 78 }), 'helper_setup'],
     [fakeHelper([], { code: 1 }), 'helper_missing'],
     [['/no/such/program'], 'helper_missing'],
@@ -125,6 +126,105 @@ test('why a count could not run', async () => {
     assert.deepEqual([lastCount.state, lastCount.reason], ['failed', reason]);
     assert.equal(folders[0].size_bytes, null);
   }
+});
+
+const until = async check => {
+  for (let i = 0; i < 500; i += 1) {
+    if (await check()) return;
+    await new Promise(resolve => { setTimeout(resolve, 20); });
+  }
+  assert.fail('it did not come to pass');
+};
+
+test('Update fills the table with nothing saved in Setup', async () => {
+  await db.pool.query('TRUNCATE backup_settings');
+  const configured = path.join(dir, 'helper.conf');
+  fs.writeFileSync(configured, `# the helper's folder\n${base}\n`, { mode: 0o644 });
+  const service = serviceWith(realHelper(), { configuredBase: () => readConfiguredBase(configured, MINE) });
+
+  let page = await service.overview();
+  assert.equal(page.baseFolderSet, true);
+  assert.equal(page.lastCount, null);
+  await until(async () => (await service.overview()).folders.length === 2); // listed without a click
+
+  assert.deepEqual(await service.requestCount(), { state: 'started' });
+  await until(async () => (await service.overview()).lastCount.state === 'done');
+  page = await service.overview();
+  assert.equal(page.lastCount.folders_done, 2);
+  assert.deepEqual(page.folders.map(f => f.file_count), [1, 1]);
+  assert.equal(page.folders.every(f => f.measured_at > new Date(2000, 0, 1)), true);
+  assert.equal(JSON.stringify(page).includes(base), false);
+});
+
+test('Update: each folder shows when it arrives, a second click starts nothing, old sizes stay', async () => {
+  const old = serviceWith(fakeHelper([begin(2),
+    { type: 'folder', name: 'anna', bytes: 1000, files: 10 }, { type: 'folder', name: 'tools', bytes: 1000, files: 10 }, { type: 'end' }]));
+  await old.tick();
+
+  now = new Date(2026, 11, 15, 15, 37);
+  let starts = 0;
+  const service = serviceWith(fakeHelper([begin(2), { type: 'folder', name: 'anna', bytes: 2000, files: 20 }], { wait: true }), {
+    startCounter: (folder, handlers) => { starts += 1; return startCounter(folder, handlers, fakeHelper([begin(2),
+      { type: 'folder', name: 'anna', bytes: 2000, files: 20 }], { wait: true })); }
+  });
+  assert.deepEqual(await service.requestCount(), { state: 'started' });
+  // Already saved as running when the click is answered, so the page shows it at once.
+  assert.equal((await service.overview()).lastCount.state, 'running');
+  assert.deepEqual(await Promise.all([service.requestCount(), service.requestCount()]), [{ state: 'running' }, { state: 'running' }]);
+  await until(async () => (await store.lastCount()).folders_done === 1);
+  assert.equal(starts, 1);
+
+  const { lastCount, folders } = await service.overview();
+  assert.deepEqual([lastCount.state, lastCount.folders_total, lastCount.folders_done], ['running', 2, 1]);
+  const [anna, tools] = folders;
+  assert.deepEqual([anna.size_bytes, anna.measured_at], [2000, now]); // new, with the time it arrived
+  assert.deepEqual([tools.size_bytes, tools.file_count, tools.measured_at], [1000, 10, NIGHT]); // still the old one
+
+  // A new page, as after leaving and coming back, still sees it running.
+  const again = serviceWith(fakeHelper([]));
+  assert.equal((await store.lastCount()).state, 'running');
+  assert.equal((await again.overview()).lastCount.state, 'interrupted'); // only this other process is not counting
+  await service.stop();
+  await until(async () => (await service.overview()).lastCount.state === 'interrupted');
+  assert.deepEqual((await byName(service)).tools.size_bytes, 1000);
+});
+
+test('Update while another count holds the helper lock shows as running, not as an error', async () => {
+  const service = serviceWith(fakeHelper([], { code: 75 }));
+  assert.deepEqual(await service.requestCount(), { state: 'started' });
+  await until(async () => (await service.overview()).lastCount.state === 'busy');
+  const { lastCount, folders } = await service.overview();
+  assert.deepEqual([lastCount.state, lastCount.reason], ['busy', null]);
+  assert.equal(folders[0].size_bytes, null);
+  // It can be tried again once that attempt has ended.
+  let again;
+  await until(async () => { again = await service.requestCount(); return again.state === 'started'; });
+  await until(async () => (await db.pool.query("SELECT id FROM backup_home_counts WHERE state = 'busy'")).length === 2);
+});
+
+test('Update with no base folder anywhere', async () => {
+  await db.pool.query('TRUNCATE backup_settings');
+  const service = serviceWith(fakeHelper([]));
+  assert.deepEqual(await service.requestCount(), { state: 'no_base' });
+  assert.equal((await service.overview()).baseFolderSet, false);
+});
+
+test('the helper settings file: only the rules the helper has', () => {
+  const file = path.join(dir, 'c');
+  const write = (text, mode = 0o644) => { fs.rmSync(file, { force: true }); fs.writeFileSync(file, text, { mode }); fs.chmodSync(file, mode); };
+  write('/home/x\n');
+  assert.equal(readConfiguredBase(file, MINE), '/home/x');
+  assert.equal(readConfiguredBase(file, MINE + 1), null); // not written by root
+  write('/home/x\n', 0o664);
+  assert.equal(readConfiguredBase(file, MINE), null); // others could write it
+  for (const text of ['', 'home/x\n', '/home/x/\n', '/home/../x\n', '/a\n/b\n']) {
+    write(text);
+    assert.equal(readConfiguredBase(file, MINE), null, text);
+  }
+  assert.equal(readConfiguredBase(path.join(dir, 'none'), MINE), null);
+  fs.rmSync(file);
+  fs.symlinkSync('/etc/hostname', file);
+  assert.equal(readConfiguredBase(file, MINE), null); // no link followed
 });
 
 test('the backend stops during a count', async () => {
@@ -209,7 +309,8 @@ test('the API', async t => {
     }
   };
   now = new Date(2026, 11, 14, 12, 0);
-  const service = serviceWith(fakeHelper([]));
+  let fromServer = null;
+  const service = serviceWith(fakeHelper([begin(2), { type: 'end' }]), { configuredBase: () => fromServer });
   await service.tick();
   const server = express().use(express.json()).use(buildRouter(coreApi, store, service)).listen(0);
   t.after(() => server.close());
@@ -229,12 +330,29 @@ test('the API', async t => {
   assert.equal((await call('PUT', `/homes/${id}/housekeeping`, {}))[0], 400);
   assert.equal((await call('PUT', '/homes/999/housekeeping', { housekeeping: true }))[0], 404);
 
-  assert.deepEqual(await call('PUT', '/setup', { baseFolder: base, days: [7, 1, 7], time: '23:30' }), [200, { baseFolder: base, days: [1, 7], time: '23:30' }]);
+  assert.deepEqual(await call('PUT', '/setup', { baseFolder: base, days: [7, 1, 7], time: '23:30' }),
+    [200, { baseFolder: base, baseFromServer: false, days: [1, 7], time: '23:30' }]);
   assert.equal(checkedPath, base);
-  assert.deepEqual((await call('GET', '/setup'))[1], { baseFolder: base, days: [1, 7], time: '23:30' });
+  assert.deepEqual((await call('GET', '/setup'))[1], { baseFolder: base, baseFromServer: false, days: [1, 7], time: '23:30' });
   for (const wrong of [{ days: [8] }, { days: 'x' }, { time: '24:00' }, { time: 5 }, { baseFolder: '/etc' }]) {
     assert.equal((await call('PUT', '/setup', { baseFolder: base, days: [1], time: '02:00', ...wrong }))[0], 400);
   }
+
+  // The helper's own base folder is used, and the schedule needs no folder typed in.
+  fromServer = path.join(dir, 'homes');
+  assert.deepEqual(await call('PUT', '/setup', { days: [2], time: '01:15' }),
+    [200, { baseFolder: base, baseFromServer: true, days: [2], time: '01:15' }]);
+  assert.deepEqual((await call('GET', '/setup'))[1], { baseFolder: base, baseFromServer: true, days: [2], time: '01:15' });
+  fromServer = null;
+
+  // Update: starts a count, and says so when one is already running.
+  assert.deepEqual(await call('POST', '/homes/update'), [200, { state: 'started' }]);
+  await until(async () => (await service.overview()).lastCount.state === 'done');
+  assert.equal((await service.overview()).lastCount.folders_total, 2);
+  await db.pool.query('TRUNCATE backup_settings');
+  const [refused, why] = await call('POST', '/homes/update');
+  assert.equal(refused, 409);
+  assert.match(why.error, /does not say which folder/);
 
   allowed = ['homes'];
   assert.equal((await call('GET', '/homes'))[0], 200);
@@ -243,4 +361,5 @@ test('the API', async t => {
   assert.equal((await call('PUT', '/setup', { baseFolder: base, days: [1], time: '02:00' }))[0], 403);
   allowed = [];
   assert.equal((await call('GET', '/homes'))[0], 403);
+  assert.equal((await call('POST', '/homes/update'))[0], 403);
 });

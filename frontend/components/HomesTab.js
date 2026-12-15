@@ -35,14 +35,13 @@ const FOLDER_PROBLEMS = {
   gone: 'it was removed during the count'
 };
 const COUNT_PROBLEMS = {
-  busy: 'another count was already running on the server',
   helper_setup: 'the counting helper on the server is not set up correctly',
   helper_missing: 'the counting helper on the server could not be started',
   other_base: 'the counting helper on the server is set to another base folder',
   not_saved: 'the figures could not be saved'
 };
 
-const REFRESH_MS = 30000; // only while a count is running
+const REFRESH_MS = 10000; // only while a count is running
 
 // Stand-in for a core without user help (before v0.1.303).
 const NoHelpTip = ({ children }) => children || null;
@@ -100,14 +99,16 @@ function FolderTable({ coreApi, folders, tableKey, onMark }) {
 }
 
 function countStatus(count, next, dates) {
-  const nextText = next ? ` Next count: ${dates.formatDateTime(next)}.` : ' No count is scheduled.';
-  if (!count) return `Not counted yet.${nextText}`;
+  const nextText = next ? ` Next scheduled count: ${dates.formatDateTime(next)}.` : '';
+  if (!count) return 'No count has run yet. Click Update to measure the folders.';
   if (count.state === 'running') {
-    return count.folders_total
-      ? `Counting now: ${count.folders_done + count.folders_failed} of ${count.folders_total} folders done.`
-      : 'Counting now.';
+    const done = count.folders_done + count.folders_failed;
+    const progress = count.folders_total ? `${done} of ${count.folders_total} folders done` : 'starting';
+    return `Counting now: ${progress}. Started ${dates.formatDateTime(count.started_at)}. A full count takes hours; ` +
+      'each folder keeps its earlier size until its new one arrives.';
   }
   const started = dates.formatDateTime(count.started_at);
+  if (count.state === 'busy') return `A count is already running on the server. Click Update again when it has finished.${nextText}`;
   if (count.state === 'done') {
     const failed = count.folders_failed ? ` ${count.folders_failed} could not be counted.` : '';
     return `Last count finished ${dates.formatDateTime(count.finished_at)}.${failed}${nextText}`;
@@ -120,9 +121,11 @@ function HomesTab({ coreApi }) {
   const { api, dates } = coreApi;
   const access = coreApi.useModuleAccess(manifest.id);
   // Marking a folder is a Setup right: administrators and developers, unless granted to others.
+  const mayUpdate = !access.canWrite || access.canWrite('homes');
   const mayMark = Boolean(access.pages && access.pages.includes('setup')) && (!access.canWrite || access.canWrite('setup'));
   const [data, setData] = useState(null);
   const [error, setError] = useState('');
+  const [asking, setAsking] = useState(false);
 
   const load = useCallback(() => api.get('/backup/homes')
     .then(res => { setData(res.data); setError(''); })
@@ -135,6 +138,19 @@ function HomesTab({ coreApi }) {
     const timer = setInterval(load, REFRESH_MS);
     return () => clearInterval(timer);
   }, [running, load]);
+
+  // One click starts the count. Another count already running is not an error.
+  async function update() {
+    setAsking(true);
+    try {
+      await api.post('/backup/homes/update');
+      setError('');
+    } catch (err) {
+      setError(serverError(err));
+    }
+    await load();
+    setAsking(false);
+  }
 
   async function mark(folder, housekeeping) {
     const show = value => setData(d => ({
@@ -150,16 +166,25 @@ function HomesTab({ coreApi }) {
     }
   }
 
+  const HelpTip = coreApi.ui.HelpTip || NoHelpTip;
   const onMark = mayMark ? mark : null;
   let homes;
   if (!data) homes = error ? <p className={styles.error}>{error}</p> : <p className={styles.loading}>Loading...</p>;
   else if (!data.baseFolderSet) {
-    homes = <p className={styles.empty}>No base folder is set. An administrator chooses it on the Setup tab.</p>;
+    homes = <p className={styles.empty}>The home folders cannot be listed yet: the counting helper on the server is not set up.</p>;
   } else {
     homes = (
       <div>
         {error && <p className={styles.error}>{error}</p>}
         {!data.listOk && <p className={styles.error}>The base folder could not be read. This is the last list that was saved.</p>}
+        <p className={styles.status}>
+          {mayUpdate && (
+            <button type="button" className={styles.primary} disabled={running || asking} onClick={update}>
+              {running ? 'Counting...' : 'Update'}
+            </button>
+          )}{' '}
+          {mayUpdate && <HelpTip module={manifest.id} tab="homes" tipKey="update">Measure the sizes now</HelpTip>}
+        </p>
         <p className={styles.status}>{countStatus(data.lastCount, data.nextCount, dates)}</p>
         <p className={styles.note}>
           Size is the disc space used, not the length of the files. A file with several names (hard links) is counted once.

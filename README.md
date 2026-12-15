@@ -6,7 +6,7 @@ It talks to core only through `coreApi` (`docs/MFF-Core_module-core-api.md`) and
 
 ## Home folders
 
-One row per folder directly under the base folder: owner, name, size, number of files, and when it was last measured. The base folder and the schedule are set on the Setup tab; nothing is counted until both are. House-keeping folders are ticked by hand on the Home folders tab by whoever has write access to Setup (administrators and developers always do).
+One row per folder directly under the base folder: owner, name, size, number of files, and when it was last measured. The Update button above the table counts now, one folder after another: each size is saved and shown as soon as it arrives, with the page showing how many folders are done, and a folder keeps its earlier size until its new one comes. A second click while a count runs starts nothing. Nothing has to be set on the Setup tab first: the base folder is the one the counting helper is set to, which the backend reads from `/etc/mff-home-usage.conf` (a plain file owned by root, not writable by others; the folder saved in Setup is used only when that file cannot be read). The weekly schedule on the Setup tab is optional. House-keeping folders are ticked by hand on the Home folders tab by whoever has write access to Setup (administrators and developers always do).
 
 - Opening the page reads saved figures only (`backend/homes/store.js`).
 - `backend/homes/service.js` checks every minute whether a count is due, and refreshes the list of folders and owners every hour.
@@ -46,7 +46,7 @@ Done once per server by its administrator, not by MFF. Python 3 and `ionice` (ut
 Done once per server by its administrator, not by MFF. Python 3 and `ionice` (util-linux) are needed.
 
 1. `install -o root -g root -m 0755 helper/mff-home-usage /usr/local/sbin/mff-home-usage`
-2. Copy `helper/mff-home-usage.conf.example` to `/etc/mff-home-usage.conf` (root:root, 0644) and write the base folder in it. It must be the folder chosen on the Setup tab: the helper takes no path from MFF, and a count is refused if the two differ.
+2. Copy `helper/mff-home-usage.conf.example` to `/etc/mff-home-usage.conf` (root:root, 0644) and write the base folder in it. This is the folder MFF counts: the backend reads the file to know it, the helper takes no path from MFF.
 3. Copy `helper/sudoers.example` to `/etc/sudoers.d/mff-home-usage` (root:root, 0440) with the account the MFF backend runs as, after checking it with `visudo -cf`.
 
 ### sbl01 sync: `mff-sbl01-sync`

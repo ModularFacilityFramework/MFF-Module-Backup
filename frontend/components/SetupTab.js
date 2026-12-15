@@ -65,7 +65,8 @@ function SetupTab({ coreApi }) {
         <HelpTip module={manifest.id} tab="setup" tipKey="base_folder">Base folder</HelpTip>
         <div>
           {form.baseFolder || <span className={styles.muted}>not set</span>}
-          {mayWrite && <button type="button" className={styles.secondary} onClick={() => setChoosing(true)}>Choose...</button>}
+          {saved.baseFromServer && <span className={styles.muted}> (set on the server)</span>}
+          {mayWrite && !saved.baseFromServer && <button type="button" className={styles.secondary} onClick={() => setChoosing(true)}>Choose...</button>}
         </div>
 
         <HelpTip module={manifest.id} tab="setup" tipKey="count_days">Count on</HelpTip>
@@ -96,9 +97,9 @@ function SetupTab({ coreApi }) {
         </div>
       </div>
       <p className={styles.note}>
-        {form.days.length === 0 && 'No day is chosen, so nothing is counted. '}
-        A count reads every home folder at low disc priority and can take hours. The counting helper on the server
-        must be set to the same base folder.
+        This schedule is optional: the Update button on the Home folders tab counts at any time. {form.days.length === 0 &&
+          'No day is chosen, so no count starts by itself. '}
+        A count reads every home folder at low disc priority and can take hours.
       </p>
       {mayWrite && (
         <button type="button" className={styles.primary} disabled={!draft || !form.baseFolder || saving} onClick={save}>Save</button>

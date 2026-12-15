@@ -18,6 +18,19 @@ module.exports = function buildRouter(coreApi, store, service) {
     }
   });
 
+  // POST /api/backup/homes/update - starts a count now. Answers at once:
+  // { state: 'started' | 'running' | 'no_base' }. A count already running is
+  // not started again. Needs write access to the page (core's access levels).
+  router.post('/homes/update', homes, async (req, res) => {
+    try {
+      const result = await service.requestCount();
+      if (result.state === 'no_base') return res.status(409).json({ error: 'The server does not say which folder holds the home folders' });
+      res.json(result);
+    } catch (err) {
+      fail(res, 'Failed to start the count', err);
+    }
+  });
+
   // PUT /api/backup/homes/:id/housekeeping - { housekeeping: true | false }
   router.put('/homes/:id/housekeeping', setup, async (req, res) => {
     const { housekeeping } = req.body || {};
@@ -35,13 +48,16 @@ module.exports = function buildRouter(coreApi, store, service) {
   router.get('/setup', setup, async (req, res) => {
     try {
       const { baseFolder, days, time } = await store.getSettings();
-      res.json({ baseFolder, days, time });
+      const fromServer = service.configuredBase();
+      res.json({ baseFolder: fromServer || baseFolder, baseFromServer: Boolean(fromServer), days, time });
     } catch (err) {
       fail(res, 'Failed to read the settings', err);
     }
   });
 
-  // PUT /api/backup/setup - { baseFolder, days: [1..7], time: 'HH:MM' }
+  // PUT /api/backup/setup - { baseFolder, days: [1..7], time: 'HH:MM' }. The
+  // schedule is optional. baseFolder is not needed when the counting helper
+  // already says which folder it counts: that one is used.
   router.put('/setup', setup, async (req, res) => {
     const { baseFolder, days, time } = req.body || {};
     if (!Array.isArray(days) || !days.every(d => Number.isInteger(d) && d >= 1 && d <= 7)) {
@@ -51,12 +67,17 @@ module.exports = function buildRouter(coreApi, store, service) {
       return res.status(400).json({ error: 'time must be like 02:00' });
     }
     try {
-      const checked = await coreApi.serverFolders.check(baseFolder);
-      if (!checked.ok) return res.status(400).json({ error: checked.error });
-      if (checked.path.length > 255) return res.status(400).json({ error: 'The folder path is too long' });
-      const settings = { baseFolder: checked.path, days: [...new Set(days)].sort(), time };
+      const fromServer = service.configuredBase();
+      let folder = fromServer;
+      if (!folder) {
+        const checked = await coreApi.serverFolders.check(baseFolder);
+        if (!checked.ok) return res.status(400).json({ error: checked.error });
+        if (checked.path.length > 255) return res.status(400).json({ error: 'The folder path is too long' });
+        folder = checked.path;
+      }
+      const settings = { baseFolder: folder, days: [...new Set(days)].sort(), time };
       await service.saveSettings(settings);
-      res.json(settings);
+      res.json({ ...settings, baseFromServer: Boolean(fromServer) });
     } catch (err) {
       fail(res, 'Failed to save the settings', err);
     }

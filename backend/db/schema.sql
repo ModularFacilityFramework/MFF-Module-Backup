@@ -31,7 +31,8 @@ CREATE TABLE IF NOT EXISTS backup_home_folders (
   UNIQUE KEY uq_base_folder (base_folder, folder_name)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
--- One row per count of all folders. state: running, done, interrupted, failed.
+-- One row per count of all folders. state: running, done, interrupted, failed, busy (another count was already
+-- running on the server).
 CREATE TABLE IF NOT EXISTS backup_home_counts (
   id BIGINT AUTO_INCREMENT PRIMARY KEY,
   started_at TIMESTAMP NULL DEFAULT NULL,

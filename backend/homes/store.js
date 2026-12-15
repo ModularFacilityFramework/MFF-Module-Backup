@@ -113,7 +113,9 @@ module.exports = function createStore(pool) {
       );
     },
 
+    // The helper says another count already holds its lock: that one is running.
     finishCount(id, { state, reason }, finishedAt) {
+      if (state === 'failed' && reason === 'busy') [state, reason] = ['busy', null];
       return query(
         'UPDATE backup_home_counts SET state = ?, reason = ?, finished_at = ? WHERE id = ?',
         [state, reason || null, finishedAt, id]
