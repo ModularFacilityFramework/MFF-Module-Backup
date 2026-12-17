@@ -54,4 +54,3 @@ module.exports = function startHelper(request, onMessage = () => {}, command = C
 
   return { stop() { child.stdin.end(); }, result };
 };
-module.exports.COMMAND = COMMAND;

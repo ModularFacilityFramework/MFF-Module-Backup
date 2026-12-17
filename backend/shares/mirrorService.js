@@ -366,4 +366,3 @@ module.exports = function createMirrorService({
 };
 
 module.exports.Refusal = Refusal;
-module.exports.buildRows = buildRows;

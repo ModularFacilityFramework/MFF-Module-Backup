@@ -110,7 +110,6 @@ test('a good archive is shown with its figures and the date they were read', asy
   assert.equal(b.status.stored.bytes, 500);
   assert.ok(b.status.free.total > 0); // a local disc: free space is meaningful
   assert.deepEqual(b.readAt, NOW);
-  assert.equal(b.lastCheck, null);
 });
 
 test('an old, an empty, a missing, a locked and an unmounted archive are each shown as exactly that', async () => {

@@ -61,8 +61,6 @@ DIR_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
 WAIT_FOR_BACKEND = 30.0
 PROGRESS_EVERY = 2.0
 MAX_PROBLEM_LINES = 500
-# rsync 24: some source files vanished while it ran. Not an error.
-RSYNC_OK = (0, 24)
 
 PROGRESS = re.compile(r'^\s*([\d,]+)\s+(\d+)%')
 TRANSFERRED = re.compile(r'xfr#(\d+)')

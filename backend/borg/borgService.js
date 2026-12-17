@@ -16,11 +16,10 @@ const LOG_LINES = 300;
 const sleep = ms => new Promise(resolve => { setTimeout(resolve, ms); });
 
 class Refusal extends Error {
-  constructor(code, status, detail) {
+  constructor(code, status) {
     super(code);
     this.code = code;
     this.status = status;
-    this.detail = detail || null;
   }
 }
 
@@ -74,7 +73,6 @@ module.exports = function createBorgService({
   let pumping = false;
   let current = null; // { id, borgId, stop(), log: [], phase, files, original }
   let stopping = false;
-  let lastError = '';
   const dirty = new Set(); // borgs whose archive should be read again now
 
   const nowMs = () => clock().getTime();
@@ -158,7 +156,6 @@ module.exports = function createBorgService({
     } else if (refused) {
       out.state = 'refused';
       out.reason = refused.reason;
-      out.detail = refused.detail || null;
       if (refused.detail) out.log = `${refused.reason}: ${refused.detail}`;
     } else if (!answer.started) {
       out.state = 'failed';
@@ -185,7 +182,6 @@ module.exports = function createBorgService({
         await readOne(borg);
       }
     } catch (err) {
-      lastError = String(err && err.message);
       console.error('[backup] The Borg loop stopped:', err);
     } finally {
       pumping = false;
@@ -224,11 +220,10 @@ module.exports = function createBorgService({
         status: describeStatus(data),
         // The last read that could list the archives, shown beside a read that could not.
         lastGood: good && data && data.condition !== 'ok' ? { at: status.goodAt, ...describeStatus(good) } : null,
-        open, lastRun,
-        lastCheck: null
+        open, lastRun
       });
     }
-    return { borgs: items, lastError };
+    return { borgs: items };
   }
 
   return {
@@ -286,4 +281,3 @@ module.exports = function createBorgService({
   };
 };
 module.exports.Refusal = Refusal;
-module.exports.stateOf = stateOf;

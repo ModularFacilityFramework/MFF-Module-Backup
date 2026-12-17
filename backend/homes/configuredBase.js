@@ -24,4 +24,4 @@ function readConfiguredBase(file = CONFIG, owner = 0) {
   }
 }
 
-module.exports = { readConfiguredBase, CONFIG };
+module.exports = { readConfiguredBase };
