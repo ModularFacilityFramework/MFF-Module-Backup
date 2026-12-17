@@ -79,8 +79,14 @@ module.exports = function createBorgStore(pool) {
       };
     },
 
-    saveStatus(borgId, data, at) {
+    async saveStatus(borgId, data, at) {
       const hasList = Boolean(data.archives);
+      // Every newest archive a read has shown is kept: the record of which nights
+      // have a backup. Borg's times are local time without a zone.
+      const newest = new Date((data.archives && data.archives.newest && data.archives.newest.time) || NaN);
+      if (!Number.isNaN(newest.getTime())) {
+        await query('INSERT IGNORE INTO backup_borg_seen (borg_id, archive_time) VALUES (?, ?)', [borgId, newest]);
+      }
       return query(
         `INSERT INTO backup_borg_status (borg_id, read_at, data, good_at, good, read_error, read_error_at)
          VALUES (?, ?, ?, ?, ?, NULL, NULL)
@@ -95,6 +101,24 @@ module.exports = function createBorgStore(pool) {
         `INSERT INTO backup_borg_status (borg_id, read_error, read_error_at) VALUES (?, ?, ?)
          ON DUPLICATE KEY UPDATE read_error = VALUES(read_error), read_error_at = VALUES(read_error_at)`,
         [borgId, reason, at]
+      );
+    },
+
+    // ---- for the daily report ----
+    // The archive times since `from`, and each Borg's latest one however old.
+    seenSince(from) {
+      return query(
+        `SELECT borg_id, archive_time FROM backup_borg_seen WHERE archive_time >= ?
+          UNION SELECT borg_id, MAX(archive_time) FROM backup_borg_seen GROUP BY borg_id`,
+        [from]
+      );
+    },
+
+    finishedRuns(from, to) {
+      return query(
+        `SELECT borg_id, state, reason, finished_at FROM backup_borg_runs
+          WHERE open_key IS NULL AND finished_at >= ? AND finished_at < ?`,
+        [from, to]
       );
     },
 

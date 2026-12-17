@@ -36,6 +36,10 @@ The copy of the Linux homes: folder, name, size on Linux homes, size on sbl01 (f
 
 The Borg tab has a card for each Borg archive: its state in plain words, the last backup and its age, the archives (number, newest, oldest), the size stored, free space where that means something, and when it was last read. The figures are the last saved read of the archive (every six hours, after a run, after a change of its settings), never a read made by opening the page; a read that cannot be made does not replace the last good figures. Run makes a new archive and then prunes, in the background, one Borg at a time (the queue is in the database and survives a restart of the backend), with progress, a log and Cancel. An archive that is only kept ("archive only") has no Run button and is never changed. Administrators and developers only, unless core's Access page gives the `borg` page to others.
 
+## Daily report
+
+With core 0.1.379 or later the module gives its part of core's daily report (`coreApi.registerDailyReport`, area "data"), built in `backend/report/dailyReport.js`. It reads this module's database only, never an archive or a disc: what is not recorded is "No backup recorded". Every Borg that is not archive only is expected to back up each night (noon to noon): a run made in MFF, or a new newest archive seen by a saved read (nightly jobs outside MFF, kept in `backup_borg_seen`). "Did not run" is said only when a read made after the night was over showed no new archive. Copies to sbl01 are reported when they finished or failed; none is planned, so none is missed. To stop a retired archive being expected, set it to archive only. Links open the module's page; core has no link to a tab inside it yet.
+
 ## Installing the helpers
 
 Done once per server by its administrator, not by MFF. Python 3 and `ionice` (util-linux) are needed for all of them, `rsync` for the sync, Borg for the Borg helper.

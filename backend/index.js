@@ -16,6 +16,7 @@ const createBorgService = require('./borg/borgService');
 const buildBorgRouter = require('./routes/borgRoutes');
 const createPresetLoader = require('./borg/presets');
 const startBorgHelper = require('./borg/borgRunner');
+const createDailyReport = require('./report/dailyReport');
 
 module.exports = function register(coreApi) {
   // This module's own pool, built from the credentials core holds for this
@@ -39,6 +40,11 @@ module.exports = function register(coreApi) {
   const borg = createBorgService({ store: borgStore, isShuttingDown, presets });
   borg.start().catch(err => console.error('[backup] The Borg loop did not start:', err));
   if (coreApi.onShutdown) coreApi.onShutdown(() => Promise.all([homes.stop(), sbldata.stop(), sbl01.stop(), borg.stop()]));
+
+  // Backup's part of core's daily report (core v0.1.379 and later).
+  if (coreApi.registerDailyReport) {
+    coreApi.registerDailyReport(createDailyReport({ borgStore, shareStore, dates: coreApi.dates }), { area: 'data' });
+  }
 
   const router = express.Router();
   router.use(buildHomesRouter(coreApi, store, homes));
