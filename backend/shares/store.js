@@ -1,6 +1,6 @@
-// Everything the sbl-data and sbl01 tables keep in this module's database.
+// Everything the file share and second server tables keep in this module's database.
 const NAMES = {
-  sbldataBase: 'sbldata_base', sbl01Mount: 'sbl01_mount', sbl01Copy: 'sbl01_copy',
+  fileShareBase: 'sbldata_base', mirrorMount: 'sbl01_mount', mirrorCopy: 'sbl01_copy',
   days: 'share_days', time: 'share_time', savedAt: 'share_saved_at'
 };
 
@@ -31,23 +31,23 @@ module.exports = function createShareStore(pool) {
   const query = (sql, values) => withConnection(conn => conn.query(sql, values));
 
   return {
-    // { sbldataBase, sbl01Mount, sbl01Copy, days: [1..7], time: 'HH:MM', savedAt }
+    // { fileShareBase, mirrorMount, mirrorCopy, days: [1..7], time: 'HH:MM', savedAt }
     async getSettings() {
       const rows = await query('SELECT name, value FROM backup_settings');
       const saved = Object.fromEntries(rows.map(r => [r.name, r.value]));
       return {
-        sbldataBase: saved[NAMES.sbldataBase] || '',
-        sbl01Mount: saved[NAMES.sbl01Mount] || '',
-        sbl01Copy: saved[NAMES.sbl01Copy] || '',
+        fileShareBase: saved[NAMES.fileShareBase] || '',
+        mirrorMount: saved[NAMES.mirrorMount] || '',
+        mirrorCopy: saved[NAMES.mirrorCopy] || '',
         days: (saved[NAMES.days] || '').split(',').filter(Boolean).map(Number),
         time: saved[NAMES.time] || '03:00',
         savedAt: saved[NAMES.savedAt] ? new Date(Number(saved[NAMES.savedAt])) : null
       };
     },
 
-    saveSettings({ sbldataBase, sbl01Mount, sbl01Copy, days, time }, now) {
+    saveSettings({ fileShareBase, mirrorMount, mirrorCopy, days, time }, now) {
       const values = [
-        [NAMES.sbldataBase, sbldataBase], [NAMES.sbl01Mount, sbl01Mount], [NAMES.sbl01Copy, sbl01Copy],
+        [NAMES.fileShareBase, fileShareBase], [NAMES.mirrorMount, mirrorMount], [NAMES.mirrorCopy, mirrorCopy],
         [NAMES.days, days.join(',')], [NAMES.time, time], [NAMES.savedAt, String(now.getTime())]
       ];
       return inTransaction(conn => conn.batch(
@@ -55,7 +55,7 @@ module.exports = function createShareStore(pool) {
       ));
     },
 
-    // ---- sbl-data ----
+    // ---- the file share ----
     listItems(base) {
       return query(
         `SELECT id, kind, rel_path, group_name, folder_name, user_name, human_name, size_bytes, file_count,
@@ -131,8 +131,8 @@ module.exports = function createShareStore(pool) {
       return query("UPDATE backup_share_counts SET state = 'interrupted' WHERE state = 'running'");
     },
 
-    // ---- sbl01 ----
-    listSbl01() {
+    // ---- the second storage server ----
+    listMirror() {
       return query(
         `SELECT id, folder_name, on_target, size_bytes, file_count, measured_at, count_problem, last_sync_at, run_at,
                 run_state, run_reason, not_copied, read_errors, deletes_skipped
@@ -156,7 +156,7 @@ module.exports = function createShareStore(pool) {
       });
     },
 
-    saveSbl01Figures(name, { bytes, files }, at) {
+    saveMirrorFigures(name, { bytes, files }, at) {
       return query(
         `INSERT INTO backup_sbl01_folders (folder_name, size_bytes, file_count, measured_at)
          VALUES (?, ?, ?, ?)
@@ -166,11 +166,11 @@ module.exports = function createShareStore(pool) {
       );
     },
 
-    saveSbl01Problem(name, reason) {
+    saveMirrorProblem(name, reason) {
       return query('UPDATE backup_sbl01_folders SET count_problem = ? WHERE folder_name = ?', [reason, name]);
     },
 
-    // What a sync did. last_sync_at is set, and the folder counts as being on sbl01, only when it is now a full copy.
+    // What a sync did. last_sync_at is set, and the folder counts as being on the second server, only when it is now a full copy.
     saveRun(name, { state, reason = null, notCopied = 0, readErrors = 0, deletesSkipped = false, complete }, at) {
       return query(
         `INSERT INTO backup_sbl01_folders (folder_name, run_at, run_state, run_reason, not_copied, read_errors,

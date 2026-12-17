@@ -83,7 +83,7 @@ function service(options = {}) {
   return createBorgService({ store, runHelper, clock: () => now, timers: false, saveEveryMs: 0, ...options });
 }
 const settings = (repo, extra = {}) => ({
-  name: 'GPU5', mode: 'active', sources: [src], excludes: ['*/.cache/*'], repo, compression: 'lz4', prefix: 'garcon-',
+  name: 'Lab data', mode: 'active', sources: [src], excludes: ['*/.cache/*'], repo, compression: 'lz4', prefix: 'oldhost-',
   keepDaily: 7, keepWeekly: 4, keepMonthly: 6, ...extra
 });
 const find = async (s, name) => (await s.overview()).borgs.find(b => b.name === name);
@@ -96,15 +96,15 @@ async function read(s, id) {
 
 test('a good archive is shown with its figures and the date they were read', async () => {
   const repo = repoAt('g5');
-  seed(repo, [['garcon-a', '2026-12-13T23:00:00'], ['garcon-b', '2026-12-14T23:00:00']]);
+  seed(repo, [['oldhost-a', '2026-12-13T23:00:00'], ['oldhost-b', '2026-12-14T23:00:00']]);
   const s = service();
   const id = await store.addBorg(settings(repo));
   await read(s, id);
-  const b = await find(s, 'GPU5');
+  const b = await find(s, 'Lab data');
   assert.equal(b.state, 'ok');
   assert.equal(b.status.archives.count, 2);
-  assert.equal(b.status.archives.newest.name, 'garcon-b');
-  assert.equal(b.status.archives.oldest.name, 'garcon-a');
+  assert.equal(b.status.archives.newest.name, 'oldhost-b');
+  assert.equal(b.status.archives.oldest.name, 'oldhost-a');
   assert.equal(b.status.borgVersion, 'borg 1.4.0');
   assert.equal(calls(repo).some(c => c.argv.includes('--bypass-lock')), false); // an active archive is read with Borg's lock
   assert.equal(b.status.stored.bytes, 500);
@@ -116,11 +116,11 @@ test('a good archive is shown with its figures and the date they were read', asy
 test('an old, an empty, a missing, a locked and an unmounted archive are each shown as exactly that', async () => {
   const s = service();
   const old = repoAt('old');
-  seed(old, [['garcon-a', '2026-12-01T23:00:00']]);
+  seed(old, [['oldhost-a', '2026-12-01T23:00:00']]);
   const empty = repoAt('empty');
   seed(empty, []);
   const locked = repoAt('locked');
-  seed(locked, [['garcon-a', '2026-12-14T23:00:00']]);
+  seed(locked, [['oldhost-a', '2026-12-14T23:00:00']]);
   fs.mkdirSync(path.join(locked, 'lock.exclusive'));
   fs.writeFileSync(path.join(locked, 'lock.exclusive', 'host1@4242.7'), '');
   const notRepo = path.join(arch, 'plain');
@@ -131,7 +131,7 @@ test('an old, an empty, a missing, a locked and an unmounted archive are each sh
   }
   extraConf = `repo_mount=${path.join(arch, 'share')}\n`;
   const share = repoAt('share/x');
-  seed(share, [['garcon-a', '2026-12-14T23:00:00']]);
+  seed(share, [['oldhost-a', '2026-12-14T23:00:00']]);
   ids.share = await store.addBorg(settings(share, { name: 'share', prefix: 'share-' }));
   for (const id of Object.values(ids)) await read(s, id);
   const states = Object.fromEntries((await s.overview()).borgs.map(b => [b.name, b.state]));
@@ -149,21 +149,21 @@ test('an old, an empty, a missing, a locked and an unmounted archive are each sh
 
 test('a read that cannot be made, or finds the archive gone, never wipes the last good figures', async () => {
   const repo = repoAt('g5');
-  seed(repo, [['garcon-a', '2026-12-14T23:00:00']]);
+  seed(repo, [['oldhost-a', '2026-12-14T23:00:00']]);
   const s = service();
   const id = await store.addBorg(settings(repo));
   await read(s, id);
   now = new Date('2026-12-15T13:00:00');
   helperBroken = true;
   await read(s, id);
-  let b = await find(s, 'GPU5');
+  let b = await find(s, 'Lab data');
   assert.equal(b.state, 'ok'); // the saved read still stands...
   assert.equal(b.readError, 'helper_missing'); // ...and says that the newer one failed
   assert.equal(b.status.archives.count, 1);
   helperBroken = false;
   fs.renameSync(repo, `${repo}-away`);
   await read(s, id);
-  b = await find(s, 'GPU5');
+  b = await find(s, 'Lab data');
   assert.equal(b.state, 'missing');
   assert.equal(b.status.archives, null);
   assert.equal(b.lastGood.archives.count, 1); // shown beside, with its own date
@@ -173,20 +173,20 @@ test('a read that cannot be made, or finds the archive gone, never wipes the las
 
 test('a run creates, then prunes only what starts with its prefix', async () => {
   const repo = repoAt('g5');
-  seed(repo, [['garcon-1', '2026-12-10T23:00:00'], ['garcon-2', '2026-12-11T23:00:00'], ['other-1', '2026-12-01T23:00:00']]);
+  seed(repo, [['oldhost-1', '2026-12-10T23:00:00'], ['oldhost-2', '2026-12-11T23:00:00'], ['other-1', '2026-12-01T23:00:00']]);
   const s = service();
   const id = await store.addBorg(settings(repo, { keepDaily: 2 }));
   await s.requestRun(id, 'staff');
   await s.idle();
-  const b = await find(s, 'GPU5');
+  const b = await find(s, 'Lab data');
   assert.equal(b.lastRun.state, 'done');
   assert.equal(b.lastRun.files, 12);
   assert.equal(b.lastRun.original, 1500000);
   assert.equal(b.lastRun.createRc, 0);
-  assert.deepEqual(names(repo).sort(), ['garcon-2026-12-15T10:00:00', 'garcon-2', 'other-1'].sort()); // other-1 is not ours
+  assert.deepEqual(names(repo).sort(), ['oldhost-2026-12-15T10:00:00', 'oldhost-2', 'other-1'].sort()); // other-1 is not ours
   assert.match(b.lastRun.log, /A \/src\/file0/);
   const prune = calls(repo).find(c => c.argv[0] === 'prune');
-  assert.ok(prune.argv.includes('garcon-*'));
+  assert.ok(prune.argv.includes('oldhost-*'));
   assert.equal(prune.argv.at(-1), repo);
   assert.equal(b.status.archives.count, 3); // read again after the run
   assert.equal(b.open, null);
@@ -194,14 +194,14 @@ test('a run creates, then prunes only what starts with its prefix', async () => 
 
 test('warnings, a failed backup (no prune) and a failed prune are told apart', async () => {
   const repo = repoAt('g5');
-  seed(repo, [['garcon-1', '2026-12-10T23:00:00']]);
+  seed(repo, [['oldhost-1', '2026-12-10T23:00:00']]);
   const s = service();
   const id = await store.addBorg(settings(repo));
   for (const [text, state, reason] of [['warn', 'done_warnings', null], ['warn100', 'done_warnings', null], ['fail', 'failed', 'create_failed'], ['prunefail', 'failed', 'prune_failed']]) {
     mode(repo, text);
     await s.requestRun(id, 'staff');
     await s.idle();
-    const run = (await find(s, 'GPU5')).lastRun;
+    const run = (await find(s, 'Lab data')).lastRun;
     assert.equal(run.state, state, text);
     assert.equal(run.reason, reason, text);
   }
@@ -246,23 +246,26 @@ test('a missing or unmounted archive, a missing source or a lock stops the run, 
 });
 
 test('an archive-only Borg is never run, even if it was waiting when it was changed', async () => {
-  const repo = repoAt('gpu1');
-  seed(repo, [['gpu1-a', '2026-01-01T23:00:00']]);
+  const repo = repoAt('retired');
+  seed(repo, [['retired-a', '2026-01-01T23:00:00']]);
   const s = service();
-  const id = await store.addBorg(settings(repo, { name: 'GPU1', mode: 'archive_only', prefix: 'gpu1-' }));
+  const id = await store.addBorg(settings(repo, { name: 'Retired', mode: 'archive_only', prefix: 'retired-' }));
   assert.deepEqual(await refusal(s.requestRun(id, 'staff')), ['archive_only', 409]);
   await read(s, id);
-  const b = await find(s, 'GPU1');
+  const b = await find(s, 'Retired');
   assert.equal(b.state, 'ok'); // an old archive that is only kept is not "stale"
   assert.equal(b.status.archives.count, 1);
   assert.equal(calls(repo).some(c => ['create', 'prune'].includes(c.argv[0])), false);
   assert.ok(calls(repo).some(c => c.argv.includes('--bypass-lock'))); // read without writing lock files into it
 
-  await store.updateBorg(id, { ...settings(repo, { name: 'GPU1', prefix: 'gpu1-' }) });
-  await s.requestRun(id, 'staff');
-  await store.updateBorg(id, { ...settings(repo, { name: 'GPU1', mode: 'archive_only', prefix: 'gpu1-' }) });
+  await store.updateBorg(id, { ...settings(repo, { name: 'Retired', prefix: 'retired-' }) });
+  // Queued straight into the database: requestRun would wake the loop, which
+  // could start the run before the Borg is changed.
+  await store.enqueue(id, 'staff', now);
+  await store.updateBorg(id, { ...settings(repo, { name: 'Retired', mode: 'archive_only', prefix: 'retired-' }) });
+  await s.tick();
   await s.idle();
-  assert.equal((await find(s, 'GPU1')).lastRun.reason, 'archive_only');
+  assert.equal((await find(s, 'Retired')).lastRun.reason, 'archive_only');
   assert.equal(calls(repo).some(c => ['create', 'prune'].includes(c.argv[0])), false);
 });
 
@@ -305,7 +308,7 @@ test('a waiting run leaves the queue when cancelled', async () => {
 
 test('waiting runs survive a restart; a run that was running is shown as interrupted, and its archive is read again', async () => {
   const repo = repoAt('g5');
-  seed(repo, [['garcon-1', '2026-12-14T23:00:00']]);
+  seed(repo, [['oldhost-1', '2026-12-14T23:00:00']]);
   const other = repoAt('o');
   seed(other, [['o-1', '2026-12-14T23:00:00']]);
   const id = await store.addBorg(settings(repo));
@@ -316,12 +319,12 @@ test('waiting runs survive a restart; a run that was running is shown as interru
   await store.enqueue(idOther, 'staff', NOW);
   const s = service(); // the new backend
   await s.start();
-  assert.equal((await find(s, 'GPU5')).lastRun.state, 'interrupted');
-  assert.equal((await find(s, 'GPU5')).open, null);
+  assert.equal((await find(s, 'Lab data')).lastRun.state, 'interrupted');
+  assert.equal((await find(s, 'Lab data')).open, null);
   await s.tick();
   await s.idle();
   assert.equal((await find(s, 'O')).lastRun.state, 'done');
-  assert.equal((await find(s, 'GPU5')).status.archives.count, 1);
+  assert.equal((await find(s, 'Lab data')).status.archives.count, 1);
   assert.deepEqual(names(other).length, 2);
 });
 
@@ -329,13 +332,13 @@ test('the helper gets a fixed environment and no free options from a run', async
   const repo = repoAt('g5');
   seed(repo, []);
   const s = service();
-  const id = await store.addBorg(settings(repo, { excludes: ['--evil', '*/.cache/*'], prefix: 'garcon-' }));
+  const id = await store.addBorg(settings(repo, { excludes: ['--evil', '*/.cache/*'], prefix: 'oldhost-' }));
   await s.requestRun(id, 'staff');
   await s.idle();
   const create = calls(repo).find(c => c.argv[0] === 'create');
   assert.ok(create.argv.includes('--exclude=--evil')); // an exclusion is only ever the value of --exclude=
   assert.equal(create.env.BORG_RELOCATED_REPO_ACCESS_IS_OK, 'no');
-  assert.ok(create.argv.includes(`${repo}::garcon-{now}`));
+  assert.ok(create.argv.includes(`${repo}::oldhost-{now}`));
 });
 
 async function api(t, { allowed = ['borg'], write = true } = {}) {
@@ -362,7 +365,7 @@ async function api(t, { allowed = ['borg'], write = true } = {}) {
 
 test('the API: settings are checked by the helper, access is by level, and paths stay from people who may only look', async t => {
   const repo = repoAt('g5');
-  seed(repo, [['garcon-a', '2026-12-14T23:00:00']]);
+  seed(repo, [['oldhost-a', '2026-12-14T23:00:00']]);
   const { s, state, call } = await api(t);
   const good = settings(repo);
   const [created, body] = await call('POST', '/borg', good);
@@ -370,7 +373,7 @@ test('the API: settings are checked by the helper, access is by level, and paths
   await s.idle();
   assert.deepEqual((await call('POST', '/borg', good))[0], 409); // the same name
   assert.equal((await call('POST', '/borg', { ...good, name: 'Other' }))[0], 409); // same archive, same prefix: they would prune each other
-  assert.equal((await call('POST', '/borg', { ...good, name: 'Other', prefix: 'garcon-x-' }))[0], 409);
+  assert.equal((await call('POST', '/borg', { ...good, name: 'Other', prefix: 'oldhost-x-' }))[0], 409);
   assert.equal((await call('POST', '/borg', { ...good, name: 'Other', prefix: 'other-' }))[0], 201);
   await s.idle();
 
@@ -439,13 +442,13 @@ const preset = (repo, extra = {}) => ({ ...settings(repo), ...extra });
 test('presets: the Borgs in the file are added once, checked by the helper, and read at once', async () => {
   const a = repoAt('a');
   const b = repoAt('b');
-  seed(a, [['garcon-1', '2026-12-14T23:00:00']]);
-  seed(b, [['gpu1-1', '2026-01-01T23:00:00']]);
-  const file = presetFile([preset(a), preset(b, { name: 'GPU1', mode: 'archive_only', prefix: 'gpu1-' })]);
+  seed(a, [['oldhost-1', '2026-12-14T23:00:00']]);
+  seed(b, [['retired-1', '2026-01-01T23:00:00']]);
+  const file = presetFile([preset(a), preset(b, { name: 'Retired', mode: 'archive_only', prefix: 'retired-' })]);
   const s = service({ presets: loader(file) });
   await s.tick();
   const borgs = (await s.overview()).borgs;
-  assert.deepEqual(borgs.map(x => [x.name, x.mode, x.state]), [['GPU5', 'active', 'ok'], ['GPU1', 'archive_only', 'ok']]);
+  assert.deepEqual(borgs.map(x => [x.name, x.mode, x.state]), [['Lab data', 'active', 'ok'], ['Retired', 'archive_only', 'ok']]);
   assert.deepEqual(borgs[0].excludes, ['*/.cache/*']);
   await s.tick();
   assert.equal((await store.listBorgs()).length, 2); // not added twice
@@ -463,7 +466,7 @@ test('presets: a Borg that was edited or removed is not overwritten and does not
   await s.tick();
   assert.equal((await store.getBorg(borg.id)).keepDaily, 2);
   assert.equal((await store.getBorg(borg.id)).prefix, 'mine-');
-  assert.deepEqual((await store.listBorgs()).map(x => x.name), ['GPU5', 'Other']);
+  assert.deepEqual((await store.listBorgs()).map(x => x.name), ['Lab data', 'Other']);
   await db.pool.query('DELETE FROM backup_borgs WHERE id = ?', [borg.id]);
   s = service({ presets: loader(file) });
   await s.tick();

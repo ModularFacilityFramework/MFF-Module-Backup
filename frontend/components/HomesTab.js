@@ -1,12 +1,13 @@
 // The Home folders tab: the Linux homes (people's homes apart from the
-// house-keeping folders), then what is on sbl-data, then the copy on sbl01.
+// house-keeping folders), then what is on the file share, then the copy on the
+// second storage server.
 // It shows saved figures only; opening it counts nothing.
 import React, { useCallback, useEffect, useState } from 'react';
 import styles from '../styles/Backup.module.css';
 import manifest from '../../module.manifest.json';
 import { formatSize, formatCount, serverError } from './format';
-import SbldataTable from './SbldataTable';
-import Sbl01Table from './Sbl01Table';
+import FileShareTable from './FileShareTable';
+import MirrorTable from './MirrorTable';
 
 const NO_ACCOUNT = 'no account';
 const ownerOf = f => f.user_name || String(f.owner_uid);
@@ -200,10 +201,8 @@ function HomesTab({ coreApi }) {
   return (
     <div>
       {homes}
-      <div className={styles.section}>sbl-data</div>
-      <SbldataTable coreApi={coreApi} />
-      <div className={styles.section}>sbl01: copy of the Linux home folders</div>
-      <Sbl01Table coreApi={coreApi} mayAct={mayMark} />
+      <FileShareTable coreApi={coreApi} />
+      <MirrorTable coreApi={coreApi} mayAct={mayMark} />
     </div>
   );
 }

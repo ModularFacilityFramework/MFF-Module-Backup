@@ -1,10 +1,11 @@
-// Keeps the list of what is on sbl-data fresh and measures it on the schedule,
+// Keeps the list of what is on the file share fresh and measures it on the schedule,
 // one folder at a time and gently. Pages only read what is saved here.
 const path = require('path');
 const { nextCount, isDue } = require('../homes/schedule');
 const walker = require('./walker');
 const mounts = require('./mounts');
 const { listShare } = require('./listing');
+const placeName = require('./placeName');
 
 const AREA = 'sbldata';
 const TICK_MS = 60 * 1000;
@@ -13,7 +14,7 @@ const PAUSE_MS = 1000; // between two folders
 
 const sleep = ms => new Promise(resolve => { setTimeout(resolve, ms); });
 
-module.exports = function createSbldataService({
+module.exports = function createFileShareService({
   store, measure = walker.measure, list = listShare, mountedType = mounts.mountedType,
   clock = () => new Date(), isShuttingDown = () => false, pauseMs = PAUSE_MS, afterCount = () => {}
 }) {
@@ -34,7 +35,7 @@ module.exports = function createSbldataService({
           await store.saveItems(base, await list(base));
           listed = { base, at: clock().getTime(), ok: true };
         } catch (err) {
-          console.error('[backup] Could not read the list of sbl-data:', err.message);
+          console.error('[backup] Could not read the list of the file share:', err.message);
           listed = { base, at: clock().getTime(), ok: false };
         }
         return listed.ok;
@@ -95,19 +96,19 @@ module.exports = function createSbldataService({
       closedOld = true;
     }
     const settings = await store.getSettings();
-    if (!settings.sbldataBase) return;
+    if (!settings.fileShareBase) return;
     const now = clock();
-    if (!running && !starting && (listed.base !== settings.sbldataBase || now - listed.at >= LIST_EVERY_MS)) {
-      await refreshList(settings.sbldataBase);
+    if (!running && !starting && (listed.base !== settings.fileShareBase || now - listed.at >= LIST_EVERY_MS)) {
+      await refreshList(settings.fileShareBase);
     }
     if (running || starting) return;
     const last = await store.lastCount(AREA);
-    if (isDue(settings, now, last && last.started_at)) await count(settings.sbldataBase);
+    if (isDue(settings, now, last && last.started_at)) await count(settings.fileShareBase);
   }
 
   function safeTick() {
     return tick().then(() => { lastError = ''; }, err => {
-      if (err.message !== lastError) console.error('[backup] sbl-data:', err);
+      if (err.message !== lastError) console.error('[backup] file share:', err);
       lastError = err.message;
     });
   }
@@ -129,11 +130,12 @@ module.exports = function createSbldataService({
 
     async overview() {
       const settings = await store.getSettings();
-      const base = settings.sbldataBase;
+      const base = settings.fileShareBase;
       const [items, last] = await Promise.all([base ? store.listItems(base) : [], store.lastCount(AREA)]);
       if (last && last.state === 'running' && !running && !starting) last.state = 'interrupted';
       return {
         baseFolderSet: Boolean(base),
+        name: placeName(base),
         mounted: isMounted(base),
         listOk: listed.ok || listed.base !== base,
         nextCount: base ? nextCount(settings, clock()) : null,

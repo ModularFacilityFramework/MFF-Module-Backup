@@ -47,7 +47,7 @@ CREATE TABLE IF NOT EXISTS backup_home_counts (
 -- Settings of the two shares are in backup_settings too: sbldata_base,
 -- sbl01_mount, sbl01_copy, share_days, share_time, share_saved_at.
 
--- What is on sbl-data: one row per person folder, one per folder in os_backup,
+-- What is on the file share: one row per person folder, one per folder in os_backup,
 -- one per other top folder, and one per group for the loose files in it. The
 -- figures are those of the last complete count; a failed count only sets
 -- count_problem. Size is the length of the files.
@@ -84,7 +84,7 @@ CREATE TABLE IF NOT EXISTS backup_share_counts (
   KEY idx_area (area, id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
--- The folders in the copy on sbl01 (on_target = 1), and what was last done to
+-- The folders in the copy on the second storage server (on_target = 1), and what was last done to
 -- each one by a sync. A folder name is kept exactly as it is spelt there.
 -- run_state: done, done_notcopied, read_error, failed, cancelled, interrupted.
 CREATE TABLE IF NOT EXISTS backup_sbl01_folders (

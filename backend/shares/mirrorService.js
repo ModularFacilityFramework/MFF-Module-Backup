@@ -1,6 +1,6 @@
-// The sbl01 table: the copy of the Linux homes, its sizes, and the syncs.
+// The second storage server's table: the copy of the Linux homes, its sizes, and the syncs.
 //
-// Everything that touches sbl01 goes through ONE loop (pump), so there is only
+// Everything that touches that server goes through ONE loop (pump), so there is only
 // ever one rsync, for one folder, and sizes are measured only between syncs.
 // Waiting syncs are in the database, so they survive a restart of the backend.
 const fs = require('fs/promises');
@@ -9,6 +9,7 @@ const { nextCount, isDue } = require('../homes/schedule');
 const walker = require('./walker');
 const mounts = require('./mounts');
 const startHelper = require('./syncRunner');
+const placeName = require('./placeName');
 const { sameToShare } = require('./names');
 
 const AREA = 'sbl01';
@@ -86,17 +87,17 @@ function buildRows({ homes, targets, runs, queue }) {
   return rows.sort((a, b) => (a.folder < b.folder ? -1 : 1));
 }
 
-module.exports = function createSbl01Service({
+module.exports = function createMirrorService({
   store, homesStore, startSync = startHelper, measure = walker.measure, listTarget = listTargetFolders,
   mountedType = mounts.mountedType, clock = () => new Date(), isShuttingDown = () => false,
-  isSbldataCounting = () => false, pauseMs = PAUSE_MS
+  isFileShareCounting = () => false, pauseMs = PAUSE_MS
 }) {
   let pumping = false;
   let current = null; // { id, folder, stop() } the running sync
   let measuring = null; // the running walker
   let plan = []; // folders still to measure: { name, counted }
   let planRun = null; // { id, progress } for a scheduled count
-  let waitingForSbldata = false;
+  let waitingForFileShare = false;
   let listed = { key: null, at: 0, ok: true };
   let listing = null;
   let closedOld = false;
@@ -110,7 +111,7 @@ module.exports = function createSbl01Service({
     const [shares, homes] = await Promise.all([store.getSettings(), homesStore.getSettings()]);
     return {
       ...shares, homesBase: homes.baseFolder,
-      configured: Boolean(homes.baseFolder && shares.sbl01Mount && inside(shares.sbl01Mount, shares.sbl01Copy))
+      configured: Boolean(homes.baseFolder && shares.mirrorMount && inside(shares.mirrorMount, shares.mirrorCopy))
     };
   }
 
@@ -118,12 +119,12 @@ module.exports = function createSbl01Service({
     if (!listing) {
       listing = (async () => {
         try {
-          if (!isMounted(s.sbl01Mount)) throw new Error('sbl01 is not mounted');
-          await store.saveTargetFolders(await listTarget(s.sbl01Copy));
-          listed = { key: s.sbl01Copy, at: clock().getTime(), ok: true };
+          if (!isMounted(s.mirrorMount)) throw new Error('the second storage server is not mounted');
+          await store.saveTargetFolders(await listTarget(s.mirrorCopy));
+          listed = { key: s.mirrorCopy, at: clock().getTime(), ok: true };
         } catch (err) {
-          console.error('[backup] Could not read the copy on sbl01:', err.message);
-          listed = { key: s.sbl01Copy, at: clock().getTime(), ok: false };
+          console.error('[backup] Could not read the copy on the second storage server:', err.message);
+          listed = { key: s.mirrorCopy, at: clock().getTime(), ok: false };
         }
         return listed.ok;
       })().finally(() => { listing = null; });
@@ -152,7 +153,7 @@ module.exports = function createSbl01Service({
     const names = [];
     let progress = Promise.resolve();
     const started = startSync(job.folder_name, {
-      begin: ({ source, copy }) => source === s.homesBase && copy === s.sbl01Copy,
+      begin: ({ source, copy }) => source === s.homesBase && copy === s.mirrorCopy,
       progress: message => {
         progress = progress.then(() => store.saveSyncProgress(job.id, {
           bytes: message.bytes, files: message.files, percent: message.percent
@@ -172,12 +173,12 @@ module.exports = function createSbl01Service({
     // Stopped because the backend is stopping: not the user's cancel.
     if (stopping && run.state === 'cancelled') run.state = 'interrupted';
     try {
-      if (run.notCopied) console.error(`[backup] sync of "${job.folder_name}": ${run.notCopied} file(s) could not be stored on sbl01`);
+      if (run.notCopied) console.error(`[backup] sync of "${job.folder_name}": ${run.notCopied} file(s) could not be stored on the second storage server`);
       await store.saveRun(job.folder_name, run, clock());
     } finally {
       await store.leaveQueue(job.id);
     }
-    // Its size on sbl01 is measured when nothing is waiting.
+    // Its size on the second server is measured when nothing is waiting.
     if (!stopping && ['done', 'done_notcopied', 'read_error', 'cancelled', 'interrupted'].includes(run.state)) {
       plan = [{ name: job.folder_name, counted: false }, ...plan.filter(p => p.name !== job.folder_name)];
     }
@@ -187,23 +188,23 @@ module.exports = function createSbl01Service({
   async function measureNext() {
     const s = await settings();
     const { name, counted } = plan.shift();
-    if (!s.configured || !isMounted(s.sbl01Mount)) {
+    if (!s.configured || !isMounted(s.mirrorMount)) {
       plan = plan.filter(p => !p.counted);
       if (planRun) await endPlan({ state: 'failed', reason: 'not_mounted' });
       return;
     }
-    measuring = measure(path.join(s.sbl01Copy, name));
+    measuring = measure(path.join(s.mirrorCopy, name));
     const found = await measuring.result;
     measuring = null;
     if (found.reason === 'stopped') return;
     // An unmounted share looks empty: never save what it says.
-    if (!isMounted(s.sbl01Mount)) {
+    if (!isMounted(s.mirrorMount)) {
       plan = [];
       if (planRun) await endPlan({ state: 'failed', reason: 'not_mounted' });
       return;
     }
-    if (found.ok) await store.saveSbl01Figures(name, found, clock());
-    else await store.saveSbl01Problem(name, found.reason);
+    if (found.ok) await store.saveMirrorFigures(name, found, clock());
+    else await store.saveMirrorProblem(name, found.reason);
     if (counted && planRun) {
       planRun.progress[found.ok ? 'done' : 'failed'] += 1;
       await store.saveCountProgress(planRun.id, planRun.progress);
@@ -222,9 +223,9 @@ module.exports = function createSbl01Service({
     if (planRun) return;
     const id = await store.startCount(AREA, clock());
     planRun = { id, progress: { total: null, done: 0, failed: 0 } };
-    if (!isMounted(s.sbl01Mount)) return endPlan({ state: 'failed', reason: 'not_mounted' });
+    if (!isMounted(s.mirrorMount)) return endPlan({ state: 'failed', reason: 'not_mounted' });
     if (!await refreshTarget(s)) return endPlan({ state: 'failed', reason: 'list_failed' });
-    const names = (await store.listSbl01()).filter(f => f.on_target).map(f => f.folder_name);
+    const names = (await store.listMirror()).filter(f => f.on_target).map(f => f.folder_name);
     const counted = names.map(name => ({ name, counted: true }));
     plan = [...plan.filter(p => !p.counted), ...counted];
     planRun.progress.total = names.length;
@@ -245,7 +246,7 @@ module.exports = function createSbl01Service({
         else break;
       }
     } catch (err) {
-      console.error('[backup] sbl01:', err);
+      console.error('[backup] second storage server:', err);
     } finally {
       pumping = false;
     }
@@ -267,10 +268,10 @@ module.exports = function createSbl01Service({
     await startUp();
     const s = await settings();
     if (s.configured) {
-      if (!pumping && (listed.key !== s.sbl01Copy || clock().getTime() - listed.at >= LIST_EVERY_MS)) await refreshTarget(s);
+      if (!pumping && (listed.key !== s.mirrorCopy || clock().getTime() - listed.at >= LIST_EVERY_MS)) await refreshTarget(s);
       const last = await store.lastCount(AREA);
       if (!planRun && isDue(s, clock(), last && last.started_at)) {
-        if (isSbldataCounting()) waitingForSbldata = true; // one share at a time
+        if (isFileShareCounting()) waitingForFileShare = true; // one share at a time
         else await startPlan(s);
       }
     }
@@ -279,7 +280,7 @@ module.exports = function createSbl01Service({
 
   function safeTick() {
     return tick().then(() => { lastError = ''; }, err => {
-      if (err.message !== lastError) console.error('[backup] sbl01:', err);
+      if (err.message !== lastError) console.error('[backup] second storage server:', err);
       lastError = err.message;
     });
   }
@@ -292,10 +293,10 @@ module.exports = function createSbl01Service({
       setInterval(safeTick, TICK_MS).unref();
     },
 
-    // Called when a count of sbl-data has ended.
-    async sbldataCountEnded() {
-      if (!waitingForSbldata) return;
-      waitingForSbldata = false;
+    // Called when a count of the file share has ended.
+    async fileShareCountEnded() {
+      if (!waitingForFileShare) return;
+      waitingForFileShare = false;
       const s = await settings();
       if (s.configured) await startPlan(s);
       pump();
@@ -322,12 +323,12 @@ module.exports = function createSbl01Service({
       if (!s.configured) throw new Refusal('not_set', 409);
       if (typeof folder !== 'string' || !folder || folder.length > 255) throw new Refusal('unknown_folder', 400);
       if (folder.includes('\\')) throw new Refusal('name_not_storable', 400);
-      const [homes, targets] = await Promise.all([homesStore.listFolders(s.homesBase), store.listSbl01()]);
+      const [homes, targets] = await Promise.all([homesStore.listFolders(s.homesBase), store.listMirror()]);
       if (!homes.some(h => h.folder_name === folder)) throw new Refusal('unknown_folder', 404);
       const same = [...homes.map(h => h.folder_name), ...targets.filter(t => t.on_target).map(t => t.folder_name)]
         .filter(n => n !== folder && sameToShare(n, folder));
       if (same.length) throw new Refusal('case_conflict', 409);
-      if (!isMounted(s.sbl01Mount)) throw new Refusal('not_mounted', 409);
+      if (!isMounted(s.mirrorMount)) throw new Refusal('not_mounted', 409);
       if (!await store.enqueue(folder, user, clock())) throw new Refusal('already_waiting', 409);
       pump();
     },
@@ -346,14 +347,15 @@ module.exports = function createSbl01Service({
     async overview() {
       const s = await settings();
       const [homes, targets, queue, last] = await Promise.all([
-        s.homesBase ? homesStore.listFolders(s.homesBase) : [], store.listSbl01(), store.listQueue(), store.lastCount(AREA)
+        s.homesBase ? homesStore.listFolders(s.homesBase) : [], store.listMirror(), store.listQueue(), store.lastCount(AREA)
       ]);
       if (last && last.state === 'running' && !planRun) last.state = 'interrupted';
       const runs = new Map(targets.map(t => [t.folder_name, t]));
       return {
         configured: s.configured,
-        mounted: s.configured && isMounted(s.sbl01Mount),
-        listOk: listed.ok || listed.key !== s.sbl01Copy,
+        name: placeName(s.mirrorMount),
+        mounted: s.configured && isMounted(s.mirrorMount),
+        listOk: listed.ok || listed.key !== s.mirrorCopy,
         nextCount: s.configured ? nextCount(s, clock()) : null,
         lastCount: last,
         queued: queue.filter(q => q.state === 'queued').length,

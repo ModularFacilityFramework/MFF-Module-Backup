@@ -1,4 +1,4 @@
-// What a person folder on sbl-data is called: <user name>_<Human Name>, with
+// What a person folder on the file share is called: <user name>_<Human Name>, with
 // "_predebian" at the end for a home taken before the move to Debian. A folder
 // that does not fit shows its own name and no user name or human name.
 const OLD_SUFFIX = '_predebian';

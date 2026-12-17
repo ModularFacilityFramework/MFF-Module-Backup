@@ -30,7 +30,7 @@ class Setup(unittest.TestCase):
         self.tmp = tmp.name
         self.source = os.path.join(self.tmp, 'homes')
         self.mount = os.path.join(self.tmp, 'share')
-        self.copy = os.path.join(self.mount, 'linuxhomes')
+        self.copy = os.path.join(self.mount, 'homes')
         for d in (self.source, self.copy):
             os.makedirs(d)
         self.conf = os.path.join(self.tmp, 'conf')

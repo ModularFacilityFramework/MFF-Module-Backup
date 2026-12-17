@@ -1,12 +1,16 @@
 // Backup's part of core's daily report (coreApi.registerDailyReport, core
 // v0.1.379). It covers only what was done in MFF and is recorded in this
-// module's database: Borg runs and copies to sbl01. It opens, lists and checks
+// module's database: Borg runs and copies to the second server. It opens, lists and checks
 // no Borg archive and no disc, and starts no read for the report. Backups made
 // outside MFF (cron) are not covered, and the sentence says "in MFF".
 //
 // MFF has no Borg schedule. A run "did not start" when it was asked for and was
 // refused, or was still waiting in the queue at the end of the day. A Borg that
 // nobody ran is named, but is not a problem. "Archive only" Borgs are left out.
+// A day with nothing run at all is "ok": a warning every day teaches people to
+// ignore it.
+const placeName = require('../shares/placeName');
+
 const NIGHTS = 7;
 const RUN_OK = ['done', 'done_warnings'];
 const RUN_FAILED = ['failed', 'interrupted'];
@@ -36,12 +40,12 @@ const runReason = run => {
   if (run.state === 'interrupted') return 'it stopped before the end';
   return RUN_REASONS[run.reason] || 'unknown reason';
 };
-const syncReason = sync => {
+const syncReason = (sync, place) => {
   if (sync.run_state === 'interrupted') return 'it stopped before the end';
   if (sync.run_state === 'read_error') return 'some files could not be read';
   const code = /^rsync_(\d+)$/.exec(sync.run_reason || '');
   if (code) return `rsync stopped with an error (code ${code[1]})`;
-  if (sync.run_reason === 'target_missing') return 'the copy folder on sbl01 is missing';
+  if (sync.run_reason === 'target_missing') return `the copy folder on ${place} is missing`;
   return RUN_REASONS[sync.run_reason] || 'unknown reason';
 };
 
@@ -86,9 +90,9 @@ function marksOf(runs, from) {
 
 module.exports = function createDailyReport({ borgStore, shareStore }) {
   return async function build({ from, to }) {
-    const [borgs, runs, open, folders] = await Promise.all([
+    const [borgs, runs, open, folders, shares] = await Promise.all([
       borgStore.listBorgs(), borgStore.finishedRuns(dayOf(from, NIGHTS - 1).start, to),
-      borgStore.runsOverview().then(r => r.open), shareStore.listSbl01()
+      borgStore.runsOverview().then(r => r.open), shareStore.listMirror(), shareStore.getSettings()
     ]);
     const results = borgs.filter(b => b.mode === 'active').map(borg => {
       const own = runs.filter(r => r.borg_id === borg.id);
@@ -98,6 +102,7 @@ module.exports = function createDailyReport({ borgStore, shareStore }) {
         marks: marksOf(own, from)
       };
     });
+    const place = placeName(shares.mirrorMount) || 'the second storage server';
     const syncs = folders.filter(f => f.run_at && f.run_at >= from && f.run_at < to);
     const copied = syncs.filter(f => SYNC_OK.includes(f.run_state));
     const notCopied = syncs.filter(f => SYNC_BAD.includes(f.run_state));
@@ -113,24 +118,24 @@ module.exports = function createDailyReport({ borgStore, shareStore }) {
       const words = [];
       if (copied.length) words.push(`${copied.length} finished`);
       if (notCopied.length) words.push(`${notCopied.length} failed`);
-      parts.push(`copies of home folders to sbl01: ${words.join(', ')}`);
+      parts.push(`copies of home folders to ${place}: ${words.join(', ')}`);
     }
     const recorded = parts.length > 0;
     if (recorded) say(named('none'), n => `no run of ${n}`);
-    const sentence = recorded ? cut(`In MFF: ${parts.join('; ')}.`, 300) : 'No backup recorded in MFF.';
+    const sentence = recorded ? cut(`In MFF: ${parts.join('; ')}.`, 300) : 'No backup run from MFF.';
 
     const needs = [];
     for (const r of results) {
       if (r.outcome === 'failed') needs.push(`${r.name}: the backup failed: ${r.why}.`);
       else if (r.outcome === 'notStarted') needs.push(`${r.name}: the backup did not start: ${r.why}.`);
     }
-    for (const f of notCopied) needs.push(`Copy of ${f.folder_name} to sbl01 failed: ${syncReason(f)}.`);
+    for (const f of notCopied) needs.push(`Copy of ${f.folder_name} to ${place} failed: ${syncReason(f, place)}.`);
 
     let light = 'ok';
     if (needs.length) light = 'problem';
-    else if (!recorded || named('running').length) light = 'watch';
+    else if (named('running').length) light = 'watch';
 
-    const report = { light, sentence, needs: needs.slice(0, 10).map(t => ({ text: cut(t, 300), link })), links: [link] };
+    const report = { light, sentence, needs: needs.slice(0, 10).map(t => ({ text: cut(t, 200), link })), links: [link] };
     // Marks only when there is a run to show in the 7 days.
     if (results.some(r => r.marks.some(m => m !== '–'))) {
       const lights = Array.from({ length: NIGHTS }, (_, i) => {

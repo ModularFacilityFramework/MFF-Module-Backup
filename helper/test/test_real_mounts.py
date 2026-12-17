@@ -54,7 +54,7 @@ class RealMounts(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.tmp = tmp.name
         self.source = os.path.join(self.tmp, 'homes')
-        self.copy = os.path.join(self.tmp, 'share', 'linuxhomes')
+        self.copy = os.path.join(self.tmp, 'share', 'homes')
         self.h = os.path.join(self.source, 'anna', 'hdrive')  # a University H drive, mounted inside a home
         for d in (self.h, self.copy):
             os.makedirs(d)
@@ -103,7 +103,7 @@ class RealMounts(unittest.TestCase):
         self.assertEqual(self.names(os.path.join(self.copy, 'anna')), ['hdrive', 'own'])
 
     def test_the_delete_step_and_a_mount(self):
-        # What an earlier sync (before this rule) or a hand copy left on sbl01.
+        # What an earlier sync (before this rule) or a hand copy left on the second server.
         old = os.path.join(self.copy, 'anna')
         os.makedirs(os.path.join(old, 'hdrive', 'sub'))
         for rel in ('hdrive/sub/from-an-old-copy', 'hdrive/from-the-mount', 'removed-at-source'):

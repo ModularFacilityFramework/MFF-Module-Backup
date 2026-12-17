@@ -223,14 +223,14 @@ class Status(Setup):
         self.archives(items=[('host-1', '2026-12-10T10:00:00')])
         lock = os.path.join(self.repo, 'lock.exclusive')
         os.mkdir(lock)
-        with open(os.path.join(lock, 'garcon@4242.7f'), 'w') as f:
+        with open(os.path.join(lock, 'oldhost@4242.7f'), 'w') as f:
             f.write('')
         with open(os.path.join(self.repo, 'lock.roster'), 'w') as f:
-            json.dump({'exclusive': [['garcon', 4242, 127]], 'shared': []}, f)
+            json.dump({'exclusive': [['oldhost', 4242, 127]], 'shared': []}, f)
         before = os.listdir(self.repo)
         s = self.status()
         self.assertEqual(s['condition'], 'locked')
-        self.assertEqual([(o['host'], o['pid']) for o in s['locks']['exclusive']], [('garcon', 4242)])
+        self.assertEqual([(o['host'], o['pid']) for o in s['locks']['exclusive']], [('oldhost', 4242)])
         self.assertGreater(s['locks']['exclusive'][0]['since'], 0)
         self.assertEqual(s['archives'], None)
         self.assertEqual(self.calls(), [])  # Borg was not asked anything
@@ -240,11 +240,11 @@ class Status(Setup):
     def test_old_shared_lock_entries_are_shown_but_do_not_make_it_look_locked(self):
         self.archives(items=[('host-1', '2026-12-10T10:00:00')])
         with open(os.path.join(self.repo, 'lock.roster'), 'w') as f:
-            json.dump({'exclusive': [], 'shared': [['garcon', 99, 1], ['garcon', 100, 2]]}, f)
+            json.dump({'exclusive': [], 'shared': [['oldhost', 99, 1], ['oldhost', 100, 2]]}, f)
         s = self.status()
         self.assertEqual(s['condition'], 'ok')
         self.assertEqual(len(s['locks']['shared']), 2)
-        self.assertEqual(s['locks']['shared'][0]['host'], 'garcon')
+        self.assertEqual(s['locks']['shared'][0]['host'], 'oldhost')
 
     def test_no_borg_and_a_failing_borg(self):
         self.write_conf(borg_path=os.path.join(self.tmp, 'no-such-borg'))
@@ -266,7 +266,7 @@ class Running(Setup):
 
     def test_create_then_prune_with_the_saved_settings(self):
         self.archives(items=[('host-2026-12-01T10:00:00', '2026-12-01T10:00:00'), ('host-2026-12-02T10:00:00', '2026-12-02T10:00:00'),
-                             ('garcon-2026-06-18', '2026-06-18T10:00:00')])
+                             ('oldhost-2026-06-18', '2026-06-18T10:00:00')])
         self.spec['keep_daily'] = 2
         code, messages = self.go()
         self.assertEqual(code, 0)
@@ -291,7 +291,7 @@ class Running(Setup):
         self.assertEqual(prune_call[-1], self.repo)
         # Prune touched only what starts with the prefix: the other machine's archive is still there.
         names = [a['name'] for a in json.load(open(os.path.join(self.repo, 'fake', 'archives.json')))]
-        self.assertIn('garcon-2026-06-18', names)
+        self.assertIn('oldhost-2026-06-18', names)
         self.assertNotIn('host-2026-12-01T10:00:00', names)
         self.assertEqual(sum(n.startswith('host-') for n in names), 2)
 

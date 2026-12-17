@@ -1,4 +1,4 @@
-// What is on sbl-data, found by reading folder names only. Quick, and it never
+// What is on the file share, found by reading folder names only. Quick, and it never
 // looks inside a person folder.
 const fs = require('fs/promises');
 const path = require('path');

@@ -11,9 +11,9 @@ const HOURS = Array.from({ length: 24 }, (_, i) => twoDigits(i));
 const MINUTES = Array.from({ length: 12 }, (_, i) => twoDigits(i * 5));
 
 const FIELDS = [
-  ['sbldataBase', 'sbl-data folder', 'sbldata_base'],
-  ['sbl01Mount', 'sbl01 mount folder', 'sbl01_mount'],
-  ['sbl01Copy', 'Copy of the Linux homes on sbl01', 'sbl01_copy']
+  ['fileShareBase', 'File share folder', 'fileshare_base'],
+  ['mirrorMount', 'Second storage server: mount folder', 'mirror_mount'],
+  ['mirrorCopy', 'Copy of the Linux homes on the second server', 'mirror_copy']
 ];
 const FIELD_KEYS = FIELDS.map(f => f[0]);
 
@@ -66,7 +66,7 @@ function SharesSetup({ coreApi }) {
 
   return (
     <div>
-      <div className={styles.section}>sbl-data and sbl01</div>
+      <div className={styles.section}>File share and second storage server</div>
       {error && <p className={styles.error}>{error}</p>}
       <div className={styles.form}>
         {FIELDS.map(([key, label, tip]) => (
@@ -108,8 +108,8 @@ function SharesSetup({ coreApi }) {
         </div>
       </div>
       <p className={styles.note}>
-        Choose the folder where each share is mounted. sbl-data is only ever read. The sizes are measured one folder at a time at low
-        priority, sbl-data first and then sbl01, and can take hours. The sync program on the server must be set to the same Linux homes
+        Choose the folder where each share is mounted. The file share is only ever read. The sizes are measured one folder at a time at low
+        priority, the file share first and then the second server, and can take hours. The sync program on the server must be set to the same Linux homes
         folder and the same copy folder.
       </p>
       {mayWrite && (

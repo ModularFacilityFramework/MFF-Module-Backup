@@ -1,6 +1,6 @@
 # MFF-Module-Backup
 
-The [MFF-core](../mff-core) module `backup`. It will run Borg backups and the program that makes tape folders. Its first tab shows the Linux home folders, what is on sbl-data, and the copy of the homes on sbl01.
+The [MFF-core](../mff-core) module `backup`. It will run Borg backups and the program that makes tape folders. Its first tab shows the Linux home folders, what is on the file share, and the copy of the homes on a second storage server.
 
 It talks to core only through `coreApi` (`docs/MFF-Core_module-core-api.md`) and never imports from an mff-core checkout. Core installs it by cloning this repo to `App_frontend/src/core/backup/`, and gives it its own database (`docs/MFF-Core_module-database-provisioning.md`).
 
@@ -14,22 +14,22 @@ One row per folder directly under the base folder: owner, name, size, number of 
 - A folder's figures change only when the whole folder was counted. A count that fails or is cut off keeps the earlier ones.
 - Size is disc space used (as `du` gives it). Within one folder, a file with several names counts once. Files are everything that is not a folder, links included.
 
-## sbl-data
+## File share
 
-What is on the University file share sbl-data: one row per person folder in `alumni` (group, folder, user name and human name taken from the folder name `<user name>_<Human Name>`, `_predebian` allowed; a folder that does not fit shows its name and no names), one row per folder in `os_backup`, one per other top folder, and one per group for the loose files in it. A new folder appears by itself, at the next hourly reading of the list.
+What is on the file share chosen on the Setup tab: one row per person folder in `alumni` (group, folder, user name and human name taken from the folder name `<user name>_<Human Name>`, `_predebian` allowed; a folder that does not fit shows its name and no names), one row per folder in `os_backup`, one per other top folder, and one per group for the loose files in it. A new folder appears by itself, at the next hourly reading of the list.
 
 - The share is only ever read. The count is `backend/shares/walk.py`, started by the backend as its own user at the lowest priority, one folder at a time with a pause between folders.
 - Size is the length of the files (disc space used is not reliable over cifs). The share's own `df` total is never shown.
 - A count that fails or is partial, or a share that is not mounted, keeps the last good figures and says so. The kernel's mount list decides whether the share is mounted: an empty folder is never taken for it.
 
-## sbl01
+## Copy on the second storage server
 
-The copy of the Linux homes: folder, name, size on Linux homes, size on sbl01 (file length), last successful sync, state, and a Sync button for administrators and developers (write access to Setup).
+The copy of the Linux homes: folder, name, size on Linux homes, size on the second server (file length), last successful sync, state, and a Sync button for administrators and developers (write access to Setup).
 
-- `helper/mff-sbl01-sync` runs rsync for ONE folder, as root. It takes no argument and no option; the backend writes the folder name on its standard input, and the helper accepts it only if that folder is directly inside the source folder named in its own root-owned file. It also checks that sbl01 is really mounted, that the copy folder exists inside the mount, that the source is a readable folder and not empty, and that no name differs only by case. It deletes only inside `<copy>/<folder>`, and copies nothing until the backend has confirmed the two base folders.
+- `helper/mff-sbl01-sync` runs rsync for ONE folder, as root. It takes no argument and no option; the backend writes the folder name on its standard input, and the helper accepts it only if that folder is directly inside the source folder named in its own root-owned file. It also checks that the second server is really mounted, that the copy folder exists inside the mount, that the source is a readable folder and not empty, and that no name differs only by case. It deletes only inside `<copy>/<folder>`, and copies nothing until the backend has confirmed the two base folders.
 - The backend keeps a queue in the database (`backup_sync_queue`): one rsync at a time on the whole machine; a second click on the same folder is refused; the others wait in order and are still there after a restart. A sync that was running when the backend stopped is shown as stopped, and is not started again by itself.
-- Sizes on sbl01 are measured after the sbl-data count on the same schedule, and for one folder after its sync, only when no sync is waiting.
-- Names that differ only by case (for example `software` and `Software`) are shown as a conflict, without a Sync button. Folders that are only on sbl01 are listed as "not on Linux homes".
+- Sizes on the second server are measured after the file share count on the same schedule, and for one folder after its sync, only when no sync is waiting.
+- Names that differ only by case (for example `software` and `Software`) are shown as a conflict, without a Sync button. Folders that are only on the second server are listed as "not on Linux homes".
 - Files the share cannot store are counted on the row; their names go to the server log. When rsync skips its deletes after a read error, the row says so and that run does not count as the last successful sync.
 
 ## Borg
@@ -38,7 +38,7 @@ The Borg tab has a card for each Borg archive: its state in plain words, the las
 
 ## Daily report
 
-With core 0.1.379 or later the module gives its part of core's daily report (`coreApi.registerDailyReport`, area "data"), built in `backend/report/dailyReport.js`. It covers only what was done in MFF and is recorded in this module's database: Borg runs and copies to sbl01. No archive or disc is opened or checked, and no read is started for it. Backups made outside MFF (cron) are not covered, so the sentence says "in MFF". MFF has no Borg schedule: a run "did not start" when it was refused or was still waiting in the queue at the end of the day; a Borg that nobody ran is named but is not a problem; archive-only Borgs are left out. Links open the module's page; core has no link to a tab inside it yet.
+With core 0.1.379 or later the module gives its part of core's daily report (`coreApi.registerDailyReport`, area "data"), built in `backend/report/dailyReport.js`. It covers only what was done in MFF and is recorded in this module's database: Borg runs and copies to the second storage server. No archive or disc is opened or checked, and no read is started for it. Backups made outside MFF (cron) are not covered, so the sentence says "in MFF". MFF has no Borg schedule: a run "did not start" when it was refused or was still waiting in the queue at the end of the day; a Borg that nobody ran is named but is not a problem; archive-only Borgs are left out. Links open the module's page; core has no link to a tab inside it yet.
 
 ## Installing the helpers
 
@@ -53,10 +53,10 @@ Done once per server by its administrator, not by MFF. Python 3 and `ionice` (ut
 2. Copy `helper/mff-home-usage.conf.example` to `/etc/mff-home-usage.conf` (root:root, 0644) and write the base folder in it. This is the folder MFF counts: the backend reads the file to know it, the helper takes no path from MFF.
 3. Copy `helper/sudoers.example` to `/etc/sudoers.d/mff-home-usage` (root:root, 0440) with the account the MFF backend runs as, after checking it with `visudo -cf`.
 
-### sbl01 sync: `mff-sbl01-sync`
+### Copy to the second server: `mff-sbl01-sync`
 
 1. `install -o root -g root -m 0755 helper/mff-sbl01-sync /usr/local/sbin/mff-sbl01-sync`
-2. Copy `helper/mff-sbl01-sync.conf.example` to `/etc/mff-sbl01-sync.conf` (root:root, 0644) and write the three folders in it. `source` and `copy` must be the folders chosen on the Setup tab (the Linux homes folder, and the copy folder on sbl01): a sync is refused if they differ.
+2. Copy `helper/mff-sbl01-sync.conf.example` to `/etc/mff-sbl01-sync.conf` (root:root, 0644) and write the three folders in it. `source` and `copy` must be the folders chosen on the Setup tab (the Linux homes folder, and the copy folder on the second server): a sync is refused if they differ.
 3. Copy `helper/sudoers-sbl01.example` to `/etc/sudoers.d/mff-sbl01-sync` (root:root, 0440) with the account the MFF backend runs as, after checking it with `visudo -cf`.
 
 ### Borg: `mff-borg`

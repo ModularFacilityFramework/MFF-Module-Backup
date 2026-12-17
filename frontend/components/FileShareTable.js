@@ -1,11 +1,11 @@
-// What is on sbl-data (a University file share), measured by file length. It
+// What is on the file share, measured by file length. It
 // shows saved figures only; opening it counts nothing.
 import React, { useCallback, useEffect, useState } from 'react';
 import styles from '../styles/Backup.module.css';
 import manifest from '../../module.manifest.json';
 import { formatSize, formatCount, serverError } from './format';
 
-const GROUPS = { os_backup: 'os_backup', top: 'sbl-data' };
+const GROUPS = { os_backup: 'os_backup', top: 'top folder' };
 const groupOf = i => i.group_name || GROUPS[i.kind] || '';
 const folderOf = i => i.folder_name || '(loose files)';
 
@@ -32,7 +32,7 @@ const FOLDER_PROBLEMS = {
   helper_missing: 'the counting program could not be started'
 };
 const COUNT_PROBLEMS = {
-  not_mounted: 'sbl-data was not mounted on the server',
+  not_mounted: 'the share was not mounted on the server',
   list_failed: 'the list of folders could not be read'
 };
 
@@ -55,17 +55,17 @@ function countStatus(count, next, dates) {
   return `The count of ${dates.formatDateTime(count.started_at)} ${why}. Each folder shows its last complete count.${nextText}`;
 }
 
-function SbldataTable({ coreApi }) {
+function FileShareTable({ coreApi }) {
   const { api, dates, useSortedRows } = coreApi;
   const { SortHeader } = coreApi.ui;
   const HelpTip = coreApi.ui.HelpTip || NoHelpTip;
   const [data, setData] = useState(null);
   const [error, setError] = useState('');
   const table = useSortedRows(data ? data.items : [], COLUMNS, {
-    rememberAs: `${manifest.id}.homes.sbldata`, defaultSort: DEFAULT_SORT
+    rememberAs: `${manifest.id}.homes.fileshare`, defaultSort: DEFAULT_SORT
   });
 
-  const load = useCallback(() => api.get('/backup/sbldata')
+  const load = useCallback(() => api.get('/backup/fileshare')
     .then(res => { setData(res.data); setError(''); })
     .catch(err => setError(serverError(err))), [api]);
   useEffect(() => { load(); }, [load]);
@@ -77,16 +77,21 @@ function SbldataTable({ coreApi }) {
     return () => clearInterval(timer);
   }, [running, load]);
 
-  if (!data) return error ? <p className={styles.error}>{error}</p> : <p className={styles.loading}>Loading...</p>;
+  // The heading carries the name of the folder chosen in Setup.
+  const heading = <div className={styles.section}>{data && data.name ? `File share: ${data.name}` : 'File share'}</div>;
+  if (!data) {
+    return <div>{heading}{error ? <p className={styles.error}>{error}</p> : <p className={styles.loading}>Loading...</p>}</div>;
+  }
   if (!data.baseFolderSet) {
-    return <p className={styles.empty}>The sbl-data folder is not set. An administrator chooses it on the Setup tab.</p>;
+    return <div>{heading}<p className={styles.empty}>The folder of the file share is not set. An administrator chooses it on the Setup tab.</p></div>;
   }
 
   return (
     <div>
+      {heading}
       {error && <p className={styles.error}>{error}</p>}
-      {!data.mounted && <p className={styles.error}>sbl-data is not mounted on the server at the moment. These are the last figures that were saved.</p>}
-      {data.mounted && !data.listOk && <p className={styles.error}>sbl-data could not be read. This is the last list that was saved.</p>}
+      {!data.mounted && <p className={styles.error}>The file share is not mounted on the server at the moment. These are the last figures that were saved.</p>}
+      {data.mounted && !data.listOk && <p className={styles.error}>The file share could not be read. This is the last list that was saved.</p>}
       <p className={styles.status}>{countStatus(data.lastCount, data.nextCount, dates)}</p>
       <p className={styles.note}>
         Size is the length of the files, not the disc space used: a network share does not report that reliably.
@@ -98,7 +103,7 @@ function SbldataTable({ coreApi }) {
             <tr>
               {HEADERS.map(([key, label]) => (
                 <SortHeader key={key} table={table} column={key} label={label} className={NUMBERS.includes(key) ? styles.number : undefined}>
-                  <HelpTip module={manifest.id} tab="homes" tipKey={`sbldata_${key}`}>{label}</HelpTip>
+                  <HelpTip module={manifest.id} tab="homes" tipKey={`fileshare_${key}`}>{label}</HelpTip>
                 </SortHeader>
               ))}
             </tr>
@@ -127,4 +132,4 @@ function SbldataTable({ coreApi }) {
   );
 }
 
-export default SbldataTable;
+export default FileShareTable;

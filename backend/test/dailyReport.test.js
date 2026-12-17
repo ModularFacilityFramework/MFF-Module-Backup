@@ -19,7 +19,7 @@ test.before(async () => { db = await startDatabase(); });
 test.after(async () => { if (db) await db.stop(); });
 test.beforeEach(async t => {
   if (!db) return t.skip('MariaDB is not installed here');
-  for (const table of ['borgs', 'borg_status', 'borg_runs', 'sbl01_folders']) await db.pool.query(`TRUNCATE backup_${table}`);
+  for (const table of ['settings', 'borgs', 'borg_status', 'borg_runs', 'sbl01_folders']) await db.pool.query(`TRUNCATE backup_${table}`);
   borgStore = createBorgStore(db.pool);
   shareStore = createShareStore(db.pool);
   build = createDailyReport({ borgStore, shareStore });
@@ -38,12 +38,12 @@ const run = async (id, state, finishedAt, reason = null) => {
 
 test('nothing recorded in MFF, even with an archive seen by a read', async () => {
   const empty = await build(DAY);
-  assert.deepEqual([empty.sentence, empty.light, empty.needs], ['No backup recorded in MFF.', 'watch', []]);
+  assert.deepEqual([empty.sentence, empty.light, empty.needs], ['No backup run from MFF.', 'ok', []]);
   const id = await addBorg('Homes');
   // A cron backup that a saved read saw: not covered.
   await borgStore.saveStatus(id, { condition: 'ok', archives: { count: 1, newest: { name: 'a', time: '2026-12-16T02:00:00' } } }, at(16, 3));
   const report = await build(DAY);
-  assert.equal(report.sentence, 'No backup recorded in MFF.');
+  assert.deepEqual([report.sentence, report.light], ['No backup run from MFF.', 'ok']);
   assert.equal(report.graph, undefined);
 });
 
@@ -92,13 +92,17 @@ test('a later good run clears a failed one; a run still going is said so', async
   assert.deepEqual([report.light, report.needs], ['watch', []]);
 });
 
-test('copies to sbl01', async () => {
+test('copies to the second server', async () => {
   await shareStore.saveRun('anna', { state: 'done', complete: true }, at(16, 9));
   await shareStore.saveRun('bo', { state: 'failed', reason: 'rsync_12', complete: false }, at(16, 10));
   await shareStore.saveRun('cy', { state: 'cancelled', complete: false }, at(16, 11));
   await shareStore.saveRun('di', { state: 'done', complete: true }, at(15, 9));
   const report = await build(DAY);
-  assert.equal(report.sentence, 'In MFF: copies of home folders to sbl01: 1 finished, 1 failed.');
-  assert.deepEqual(report.needs.map(n => n.text), ['Copy of bo to sbl01 failed: rsync stopped with an error (code 12).']);
+  assert.equal(report.sentence, 'In MFF: copies of home folders to the second storage server: 1 finished, 1 failed.');
+  assert.deepEqual(report.needs.map(n => n.text), ['Copy of bo to the second storage server failed: rsync stopped with an error (code 12).']);
   assert.equal(report.graph, undefined);
+
+  // The name shown is the chosen folder's own name, from Setup.
+  await shareStore.saveSettings({ fileShareBase: '', mirrorMount: '/mnt/mirror7', mirrorCopy: '/mnt/mirror7/homes', days: [], time: '03:00' }, at(1, 0));
+  assert.equal((await build(DAY)).sentence, 'In MFF: copies of home folders to mirror7: 1 finished, 1 failed.');
 });

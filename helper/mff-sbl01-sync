@@ -1,17 +1,17 @@
 #!/usr/bin/python3 -I
-"""Sync ONE Linux home folder to its copy on sbl01 with rsync, deleting from the
+"""Sync ONE Linux home folder to its copy on the second storage server with rsync, deleting from the
 copy what is gone from the source.
 
 Runs as root, started by the MFF module "backup" through sudo. It writes only
 inside <copy>/<folder>, and deletes only there.
 
 * No arguments and no options. The two base folders (the Linux homes and the
-  copy) and the mount point of sbl01 come from CONFIG, which only root can write.
+  copy) and the mount point of that server come from CONFIG, which only root can write.
   The web page never sends a path: the backend writes one folder NAME on the
   first line of standard input, and this program accepts it only if that folder
   really is directly inside the configured source.
 * Refuses, and says why, when: the name is not a plain folder name; the source
-  folder is missing, not a real folder, unreadable or empty; sbl01 is not
+  folder is missing, not a real folder, unreadable or empty; that server is not
   mounted; the copy folder is missing or outside the mount; the copy holds a
   name that differs from this one only by case; the copy's folder is a link.
   Nothing is written or deleted in any of those cases.
@@ -156,7 +156,7 @@ def check(name, cfg, mountinfo):
     finally:
         os.close(source_fd)
 
-    # sbl01 itself, not an empty folder where it should be.
+    # The server itself, not an empty folder where it should be.
     try:
         mounted = cfg['mount'] in mount_points(mountinfo)
     except OSError:

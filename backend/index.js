@@ -8,8 +8,8 @@ const createStore = require('./homes/store');
 const createHomesService = require('./homes/service');
 const buildHomesRouter = require('./routes/homesRoutes');
 const createShareStore = require('./shares/store');
-const createSbldataService = require('./shares/sbldataService');
-const createSbl01Service = require('./shares/sbl01Service');
+const createFileShareService = require('./shares/fileShareService');
+const createMirrorService = require('./shares/mirrorService');
 const buildSharesRouter = require('./routes/sharesRoutes');
 const createBorgStore = require('./borg/store');
 const createBorgService = require('./borg/borgService');
@@ -26,20 +26,20 @@ module.exports = function register(coreApi) {
   const shareStore = createShareStore(pool);
   const isShuttingDown = () => Boolean(coreApi.isShuttingDown && coreApi.isShuttingDown());
   const homes = createHomesService({ store, isShuttingDown });
-  // One share at a time: sbl01 is measured after sbl-data, never beside it.
-  let sbldata = null;
-  const sbl01 = createSbl01Service({
-    store: shareStore, homesStore: store, isShuttingDown, isSbldataCounting: () => Boolean(sbldata && sbldata.isCounting())
+  // One share at a time: the second server is measured after the file share, never beside it.
+  let fileShare = null;
+  const mirror = createMirrorService({
+    store: shareStore, homesStore: store, isShuttingDown, isFileShareCounting: () => Boolean(fileShare && fileShare.isCounting())
   });
-  sbldata = createSbldataService({ store: shareStore, isShuttingDown, afterCount: () => sbl01.sbldataCountEnded() });
+  fileShare = createFileShareService({ store: shareStore, isShuttingDown, afterCount: () => mirror.fileShareCountEnded() });
   homes.start();
-  sbldata.start();
-  sbl01.start();
+  fileShare.start();
+  mirror.start();
   const borgStore = createBorgStore(pool);
   const presets = createPresetLoader({ store: borgStore, runHelper: startBorgHelper });
   const borg = createBorgService({ store: borgStore, isShuttingDown, presets });
   borg.start().catch(err => console.error('[backup] The Borg loop did not start:', err));
-  if (coreApi.onShutdown) coreApi.onShutdown(() => Promise.all([homes.stop(), sbldata.stop(), sbl01.stop(), borg.stop()]));
+  if (coreApi.onShutdown) coreApi.onShutdown(() => Promise.all([homes.stop(), fileShare.stop(), mirror.stop(), borg.stop()]));
 
   // Backup's part of core's daily report (core v0.1.379 and later).
   if (coreApi.registerDailyReport) {
@@ -48,7 +48,7 @@ module.exports = function register(coreApi) {
 
   const router = express.Router();
   router.use(buildHomesRouter(coreApi, store, homes));
-  router.use(buildSharesRouter(coreApi, shareStore, sbldata, sbl01));
+  router.use(buildSharesRouter(coreApi, shareStore, fileShare, mirror));
   router.use(buildBorgRouter(coreApi, borgStore, borg));
   return {
     router,

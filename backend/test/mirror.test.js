@@ -1,4 +1,4 @@
-// The sbl01 table and its Sync, on made-up folders: the real helper and the real
+// The second server's table and its Sync, on made-up folders: the real helper and the real
 // rsync, with a folder that a made-up mountinfo file calls a mount.
 const test = require('node:test');
 const assert = require('node:assert');
@@ -9,8 +9,8 @@ const express = require('express');
 const startDatabase = require('./throwawayDatabase');
 const createStore = require('../homes/store');
 const createShareStore = require('../shares/store');
-const createSbl01Service = require('../shares/sbl01Service');
-const createSbldataService = require('../shares/sbldataService');
+const createMirrorService = require('../shares/mirrorService');
+const createFileShareService = require('../shares/fileShareService');
 const startSync = require('../shares/syncRunner');
 const buildSharesRouter = require('../routes/sharesRoutes');
 
@@ -49,10 +49,10 @@ test.beforeEach(async t => {
   for (const table of ['settings', 'home_folders', 'share_items', 'share_counts', 'sbl01_folders', 'sync_queue']) {
     await db.pool.query(`TRUNCATE backup_${table}`);
   }
-  dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mff-backup-sbl01-'));
+  dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mff-backup-mirror-'));
   homesBase = path.join(dir, 'homes');
-  mount = path.join(dir, 'sbl01');
-  copy = path.join(mount, 'linuxhomes');
+  mount = path.join(dir, 'mirror');
+  copy = path.join(mount, 'homes');
   fs.mkdirSync(copy, { recursive: true });
   put(path.join(homesBase, 'anna/a'), 'new');
   put(path.join(homesBase, 'anna/sub/b'), 'bbbb');
@@ -60,7 +60,7 @@ test.beforeEach(async t => {
   put(path.join(homesBase, 'cy/f'));
   put(path.join(copy, 'anna/stale'), 'old');
   put(path.join(copy, 'bo/keep-neighbour'), 'k');
-  put(path.join(copy, 'oldtimer/f'), 'only on sbl01');
+  put(path.join(copy, 'oldtimer/f'), 'only up there');
   store = createShareStore(db.pool);
   homesStore = createStore(db.pool);
   now = NIGHT;
@@ -69,7 +69,7 @@ test.beforeEach(async t => {
   await homesStore.saveSettings({ baseFolder: homesBase, days: [1], time: '02:00' }, new Date(2026, 11, 1));
   await homesStore.saveFolders(homesBase, ['anna', 'bo', 'cy'].map(name => ({ name, ownerUid: 1000, userName: `${name}1`, humanName: `${name} Person` })));
   await homesStore.saveFigures(homesBase, 'anna', { bytes: 4096, files: 2 }, NIGHT);
-  await store.saveSettings({ sbldataBase: '', sbl01Mount: mount, sbl01Copy: copy, days: [1], time: '03:00' }, new Date(2026, 11, 1));
+  await store.saveSettings({ fileShareBase: '', mirrorMount: mount, mirrorCopy: copy, days: [1], time: '03:00' }, new Date(2026, 11, 1));
 });
 test.afterEach(() => { if (dir) fs.rmSync(dir, { recursive: true, force: true }); });
 
@@ -96,7 +96,7 @@ function fakeRsync(body) {
 }
 
 function service(options = {}) {
-  return createSbl01Service({
+  return createMirrorService({
     store, homesStore, clock: () => now, pauseMs: 0,
     mountedType: () => (mounted ? 'cifs' : null),
     startSync: (folder, handlers) => startSync(folder, handlers, helperCommand(options.helper)),
@@ -124,7 +124,7 @@ test('sync copies new and changed files, deletes only inside that folder, then m
   assert.deepEqual([anna.userName, anna.humanName], ['anna1', 'anna Person']);
 });
 
-test('the rows: homes, folders only on sbl01, and the ones not copied yet', async () => {
+test('the rows: homes, folders only on mirror, and the ones not copied yet', async () => {
   const s = service();
   await s.tick(); // reads the copy
   await s.idle();
@@ -132,10 +132,10 @@ test('the rows: homes, folders only on sbl01, and the ones not copied yet', asyn
   assert.deepEqual(rows.map(r => [r.folder, r.kind, r.onTarget]), [
     ['anna', 'home', true], ['bo', 'home', true], ['cy', 'home', false], ['oldtimer', 'only_target', true]
   ]);
-  assert.equal(rows[2].targetBytes, null); // not on sbl01: no size, not 0
+  assert.equal(rows[2].targetBytes, null); // not on the mirror: no size, not 0
 });
 
-test('an empty source never deletes anything on sbl01', async () => {
+test('an empty source never deletes anything on the mirror', async () => {
   fs.rmSync(path.join(homesBase, 'bo/f'));
   const s = service();
   await s.requestSync('bo', 'someone');
@@ -344,7 +344,7 @@ test('the helper is set to other folders than the app: nothing is copied', async
 });
 
 test('the helper is not installed', async () => {
-  const s = createSbl01Service({
+  const s = createMirrorService({
     store, homesStore, clock: () => now, pauseMs: 0, mountedType: () => 'cifs',
     startSync: (folder, handlers) => startSync(folder, handlers, ['/no/such/program'])
   });
@@ -378,7 +378,7 @@ test('the backend stops during a sync: the helper is told to stop, and the row s
   assert.equal((await row(s, 'anna')).run.state, 'interrupted');
 });
 
-test('sizes on sbl01 are measured on the schedule, only between syncs, and a missing share keeps them', async () => {
+test('sizes on the mirror are measured on the schedule, only between syncs, and a missing share keeps them', async () => {
   const s = service();
   await s.tick(); // lists the copy; 03:00 on a Monday: also starts the count
   await s.idle();
@@ -396,17 +396,17 @@ test('sizes on sbl01 are measured on the schedule, only between syncs, and a mis
   assert.deepEqual(after.rows.filter(r => r.onTarget).map(r => r.targetBytes), [3, 1, 13]);
 });
 
-test('the sbl01 count waits for the sbl-data count: one share at a time', async () => {
+test('the mirror count waits for the file share count: one share at a time', async () => {
   let counting = true;
-  const s = service({ service: { isSbldataCounting: () => counting } });
+  const s = service({ service: { isFileShareCounting: () => counting } });
   await s.tick();
   await s.idle();
   assert.equal((await s.overview()).lastCount, null);
   counting = false;
-  await s.sbldataCountEnded();
+  await s.fileShareCountEnded();
   await s.idle();
   assert.equal((await s.overview()).lastCount.state, 'done');
-  assert.ok(createSbldataService); // the pair is wired together in backend/index.js
+  assert.ok(createFileShareService); // the pair is wired together in backend/index.js
 });
 
 test('the API', async t => {
@@ -418,8 +418,8 @@ test('the API', async t => {
   };
   fakeRsync('sleep 0.2');
   const s = service();
-  const sbldata = { overview: async () => ({ items: [] }) };
-  const server = express().use(express.json()).use(buildSharesRouter(coreApi, store, sbldata, s)).listen(0);
+  const fileShare = { overview: async () => ({ items: [] }) };
+  const server = express().use(express.json()).use(buildSharesRouter(coreApi, store, fileShare, s)).listen(0);
   t.after(() => server.close());
   const call = async (method, url, body) => {
     const res = await fetch(`http://127.0.0.1:${server.address().port}${url}`, {
@@ -428,31 +428,31 @@ test('the API', async t => {
     return [res.status, await res.json().catch(() => null)];
   };
 
-  const [status, page] = await call('GET', '/sbl01');
+  const [status, page] = await call('GET', '/mirror');
   assert.equal(status, 200);
   for (const text of [dir, mount, homesBase]) assert.equal(JSON.stringify(page).includes(text), false); // no server path for people who may only look
-  assert.equal((await call('POST', '/sbl01/sync', { folder: 'anna' }))[0], 202);
-  assert.equal((await call('POST', '/sbl01/sync', { folder: 'anna' }))[0], 409);
-  assert.equal((await call('POST', '/sbl01/sync', { folder: '../x' }))[0], 404);
-  assert.equal((await call('POST', '/sbl01/sync', {}))[0], 400);
-  assert.equal((await call('POST', '/sbl01/cancel', { folder: 'cy' }))[0], 404);
+  assert.equal((await call('POST', '/mirror/sync', { folder: 'anna' }))[0], 202);
+  assert.equal((await call('POST', '/mirror/sync', { folder: 'anna' }))[0], 409);
+  assert.equal((await call('POST', '/mirror/sync', { folder: '../x' }))[0], 404);
+  assert.equal((await call('POST', '/mirror/sync', {}))[0], 400);
+  assert.equal((await call('POST', '/mirror/cancel', { folder: 'cy' }))[0], 404);
   await s.idle();
 
   allowed = ['homes']; // may look, not press
-  assert.equal((await call('GET', '/sbl01'))[0], 200);
-  assert.equal((await call('POST', '/sbl01/sync', { folder: 'bo' }))[0], 403);
-  assert.equal((await call('POST', '/sbl01/cancel', { folder: 'bo' }))[0], 403);
+  assert.equal((await call('GET', '/mirror'))[0], 200);
+  assert.equal((await call('POST', '/mirror/sync', { folder: 'bo' }))[0], 403);
+  assert.equal((await call('POST', '/mirror/cancel', { folder: 'bo' }))[0], 403);
   assert.equal((await call('GET', '/shares/setup'))[0], 403);
   assert.deepEqual(await store.listQueue(), []);
   allowed = [];
-  assert.equal((await call('GET', '/sbl01'))[0], 403);
+  assert.equal((await call('GET', '/mirror'))[0], 403);
 
   allowed = ['homes', 'setup'];
-  const good = { sbldataBase: dir, sbl01Mount: mount, sbl01Copy: copy, days: [7, 1, 7], time: '23:30' };
+  const good = { fileShareBase: dir, mirrorMount: mount, mirrorCopy: copy, days: [7, 1, 7], time: '23:30' };
   assert.deepEqual(await call('PUT', '/shares/setup', good), [200, { ...good, days: [1, 7] }]);
   assert.deepEqual((await call('GET', '/shares/setup'))[1], { ...good, days: [1, 7] });
-  for (const wrong of [{ days: [8] }, { time: '24:00' }, { sbl01Copy: path.join(dir, 'other') }, { sbl01Mount: '/etc' }, { sbldataBase: 5 }]) {
+  for (const wrong of [{ days: [8] }, { time: '24:00' }, { mirrorCopy: path.join(dir, 'other') }, { mirrorMount: '/etc' }, { fileShareBase: 5 }]) {
     assert.equal((await call('PUT', '/shares/setup', { ...good, ...wrong }))[0], 400, JSON.stringify(wrong));
   }
-  assert.equal((await call('PUT', '/shares/setup', { ...good, sbldataBase: '' }))[0], 200); // a share may be left out
+  assert.equal((await call('PUT', '/shares/setup', { ...good, fileShareBase: '' }))[0], 200); // a share may be left out
 });

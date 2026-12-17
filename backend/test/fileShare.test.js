@@ -1,4 +1,4 @@
-// The sbl-data table, on made-up folders. Nothing here ever writes to the "share".
+// The file share's table, on made-up folders. Nothing here ever writes to the "share".
 const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('fs');
@@ -6,7 +6,7 @@ const os = require('os');
 const path = require('path');
 const startDatabase = require('./throwawayDatabase');
 const createShareStore = require('../shares/store');
-const createSbldataService = require('../shares/sbldataService');
+const createFileShareService = require('../shares/fileShareService');
 const walker = require('../shares/walker');
 const { parsePersonFolder } = require('../shares/names');
 const { listShare } = require('../shares/listing');
@@ -32,8 +32,8 @@ const put = (rel, text = 'x') => {
 test.beforeEach(async t => {
   if (!db) return t.skip('MariaDB is not installed here');
   for (const table of ['settings', 'share_items', 'share_counts']) await db.pool.query(`TRUNCATE backup_${table}`);
-  dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mff-backup-sbldata-'));
-  base = path.join(dir, 'sbl-data');
+  dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mff-backup-share-'));
+  base = path.join(dir, 'share');
   put('alumni/lewis/ab12_Anna_Example/f1', 'x'.repeat(100));
   put('alumni/lewis/ab12_Anna_Example/deep/f2', 'x'.repeat(2000));
   put('alumni/lewis/cd34_Bo_Li_predebian/f1', 'x'.repeat(30));
@@ -46,12 +46,12 @@ test.beforeEach(async t => {
   store = createShareStore(db.pool);
   now = NIGHT;
   mounted = true;
-  await store.saveSettings({ sbldataBase: base, sbl01Mount: '', sbl01Copy: '', days: [1], time: '03:00' }, new Date(2026, 11, 1));
+  await store.saveSettings({ fileShareBase: base, mirrorMount: '', mirrorCopy: '', days: [1], time: '03:00' }, new Date(2026, 11, 1));
 });
 test.afterEach(() => { if (dir) fs.rmSync(dir, { recursive: true, force: true }); });
 
 function service(options = {}) {
-  return createSbldataService({
+  return createFileShareService({
     store, clock: () => now, mountedType: () => (mounted ? 'cifs' : null), pauseMs: 0, ...options
   });
 }
@@ -79,10 +79,10 @@ test('names: <user name>_<Human Name>, with or without _predebian, or no fit', (
 });
 
 test('mountinfo: only an exact mount point counts', () => {
-  const mounts = parseMountInfo('36 35 98:0 / /home/data/sbl-data rw,relatime shared:1 - cifs //srv/x rw\n40 1 8:1 / /with\\040space rw - ext4 /dev/x rw\n');
-  assert.equal(mounts.get('/home/data/sbl-data'), 'cifs');
+  const mounts = parseMountInfo('36 35 98:0 / /mnt/share rw,relatime shared:1 - cifs //srv/x rw\n40 1 8:1 / /with\\040space rw - ext4 /dev/x rw\n');
+  assert.equal(mounts.get('/mnt/share'), 'cifs');
   assert.equal(mounts.get('/with space'), 'ext4');
-  assert.equal(mounts.get('/home/data'), undefined);
+  assert.equal(mounts.get('/mnt'), undefined);
 });
 
 test('what is listed: persons, loose files, os_backup folders, other top folders', async () => {
