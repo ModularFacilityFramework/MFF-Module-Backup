@@ -38,7 +38,7 @@ The Borg tab has a card for each Borg archive: its state in plain words, the las
 
 ## Daily report
 
-With core 0.1.379 or later the module gives its part of core's daily report (`coreApi.registerDailyReport`, area "data"), built in `backend/report/dailyReport.js`. It reads this module's database only, never an archive or a disc: what is not recorded is "No backup recorded". Every Borg that is not archive only is expected to back up each night (noon to noon): a run made in MFF, or a new newest archive seen by a saved read (nightly jobs outside MFF, kept in `backup_borg_seen`). "Did not run" is said only when a read made after the night was over showed no new archive. Copies to sbl01 are reported when they finished or failed; none is planned, so none is missed. To stop a retired archive being expected, set it to archive only. Links open the module's page; core has no link to a tab inside it yet.
+With core 0.1.379 or later the module gives its part of core's daily report (`coreApi.registerDailyReport`, area "data"), built in `backend/report/dailyReport.js`. It covers only what was done in MFF and is recorded in this module's database: Borg runs and copies to sbl01. No archive or disc is opened or checked, and no read is started for it. Backups made outside MFF (cron) are not covered, so the sentence says "in MFF". MFF has no Borg schedule: a run "did not start" when it was refused or was still waiting in the queue at the end of the day; a Borg that nobody ran is named but is not a problem; archive-only Borgs are left out. Links open the module's page; core has no link to a tab inside it yet.
 
 ## Installing the helpers
 

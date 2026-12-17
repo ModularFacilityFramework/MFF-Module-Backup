@@ -43,7 +43,7 @@ module.exports = function register(coreApi) {
 
   // Backup's part of core's daily report (core v0.1.379 and later).
   if (coreApi.registerDailyReport) {
-    coreApi.registerDailyReport(createDailyReport({ borgStore, shareStore, dates: coreApi.dates }), { area: 'data' });
+    coreApi.registerDailyReport(createDailyReport({ borgStore, shareStore }), { area: 'data' });
   }
 
   const router = express.Router();

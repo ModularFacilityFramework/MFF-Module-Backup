@@ -1,22 +1,18 @@
 // Backup's part of core's daily report (coreApi.registerDailyReport, core
-// v0.1.379). It reads this module's own database and nothing else: it never
-// opens, lists or checks a Borg archive or a disc. What is not recorded is
-// reported as "No backup recorded".
+// v0.1.379). It covers only what was done in MFF and is recorded in this
+// module's database: Borg runs and copies to sbl01. It opens, lists and checks
+// no Borg archive and no disc, and starts no read for the report. Backups made
+// outside MFF (cron) are not covered, and the sentence says "in MFF".
 //
-// What counts as a backup:
-// * each Borg that is not "archive only" is expected to back up every night. The
-//   night of a day runs from noon the day before to noon of that day, so a
-//   backup made at 23:00 or after midnight belongs to the morning it ends in.
-//   One is recorded either as a run started in MFF, or as an archive that a
-//   saved read of the Borg showed (nightly jobs outside MFF).
-// * a copy to sbl01 (Sync button). Nothing plans those, so none can be missed.
+// MFF has no Borg schedule. A run "did not start" when it was asked for and was
+// refused, or was still waiting in the queue at the end of the day. A Borg that
+// nobody ran is named, but is not a problem. "Archive only" Borgs are left out.
 const NIGHTS = 7;
 const RUN_OK = ['done', 'done_warnings'];
-const RUN_BAD = ['failed', 'interrupted', 'refused'];
+const RUN_FAILED = ['failed', 'interrupted'];
 const SYNC_OK = ['done', 'done_notcopied'];
 const SYNC_BAD = ['failed', 'read_error', 'interrupted'];
-const PATH = '/dashboard?tab=backup';
-const link = { label: 'Open Backup', path: PATH };
+const link = { label: 'Open Backup', path: '/dashboard?tab=backup' };
 
 const RUN_REASONS = {
   create_failed: 'Borg stopped with an error while backing up',
@@ -30,16 +26,10 @@ const RUN_REASONS = {
   locked: 'the archive is locked',
   borg_missing: 'the Borg program is not installed',
   busy: 'another Borg run was still going',
-  archive_only: 'this archive is only kept',
   helper_missing: 'the Borg helper could not be started',
   helper_setup: 'the Borg helper is not set up correctly',
   repo_not_allowed: 'the archive location is not allowed by the server',
   source_not_allowed: 'a source folder is not allowed by the server'
-};
-const CONDITIONS = {
-  missing: 'the archive folder is missing', not_mounted: 'the archive is not mounted', not_repo: 'it is not a Borg archive',
-  empty: 'the archive is empty', locked: 'the archive is locked', unreadable: 'the archive could not be read',
-  no_borg: 'Borg is not installed'
 };
 
 const runReason = run => {
@@ -51,135 +41,109 @@ const syncReason = sync => {
   if (sync.run_state === 'read_error') return 'some files could not be read';
   const code = /^rsync_(\d+)$/.exec(sync.run_reason || '');
   if (code) return `rsync stopped with an error (code ${code[1]})`;
-  return RUN_REASONS[sync.run_reason] || (sync.run_reason === 'target_missing' ? 'the copy folder on sbl01 is missing' : 'unknown reason');
+  if (sync.run_reason === 'target_missing') return 'the copy folder on sbl01 is missing';
+  return RUN_REASONS[sync.run_reason] || 'unknown reason';
 };
 
 const joined = names => (names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`);
 const cut = (text, length) => (text.length <= length ? text : `${text.slice(0, length - 1)}…`);
 
-// The noon-to-noon window that ends on the day `offset` days before `from`.
-function nightOf(from, offset) {
-  const y = from.getFullYear();
-  const m = from.getMonth();
-  const d = from.getDate() - offset;
+// The calendar day `offset` days before `from`.
+function dayOf(from, offset) {
+  const start = new Date(from.getFullYear(), from.getMonth(), from.getDate() - offset);
   const pad = n => String(n).padStart(2, '0');
-  const day = new Date(y, m, d);
   return {
-    label: `${day.getFullYear()}-${pad(day.getMonth() + 1)}-${pad(day.getDate())}`,
-    start: new Date(y, m, d - 1, 12),
-    end: new Date(y, m, d, 12)
+    label: `${start.getFullYear()}-${pad(start.getMonth() + 1)}-${pad(start.getDate())}`,
+    start,
+    end: new Date(from.getFullYear(), from.getMonth(), from.getDate() - offset + 1)
   };
 }
 
-const within = (times, start, end) => times.filter(t => t >= start && t < end);
-const latest = times => times.reduce((a, b) => (a === null || b > a ? b : a), null);
-
-// What one Borg did in the day [from, to).
-function judgeBorg({ borg, status, seen, runs, open, from, to }) {
-  const night = nightOf(from, 0);
-  const good = runs.filter(r => RUN_OK.includes(r.state)).map(r => r.finished_at);
-  const times = [...seen, ...good];
-  const lastOk = latest(within(times, night.start, to));
-  const bad = runs.filter(r => RUN_BAD.includes(r.state) && r.finished_at >= night.start && r.finished_at < to)
-    .sort((a, b) => b.finished_at - a.finished_at)[0];
-  const last = latest(times.filter(t => t < to));
-  if (bad && (!lastOk || bad.finished_at > lastOk)) return { outcome: 'failed', why: runReason(bad), last };
-  if (lastOk) return { outcome: 'finished', last };
-  if (open && open.state === 'running' && open.started_at < to) return { outcome: 'running', last };
-  const condition = status && status.data && status.data.condition;
-  if (condition && condition !== 'ok') return { outcome: 'unrecorded', why: CONDITIONS[condition] || null, last };
-  // Missed only if the archive was read after the night was over and showed none.
-  if (last && status && status.goodAt && status.goodAt >= night.end) return { outcome: 'missed', last };
-  return { outcome: 'unrecorded', last };
+// What happened to one Borg in the day [from, to). The last thing counts: a
+// good run after a failed one clears it.
+function judgeBorg({ runs, open, from, to }) {
+  const today = runs.filter(r => r.finished_at >= from && r.finished_at < to).sort((a, b) => b.finished_at - a.finished_at);
+  const last = today[0];
+  if (last && RUN_FAILED.includes(last.state)) return { outcome: 'failed', why: runReason(last) };
+  if (last && last.state === 'refused') return { outcome: 'notStarted', why: runReason(last) };
+  if (open && open.requested_at < to) {
+    if (open.state === 'running') return { outcome: 'running' };
+    return { outcome: 'notStarted', why: 'it was still waiting in the queue' };
+  }
+  if (last && RUN_OK.includes(last.state)) return { outcome: 'finished' };
+  return { outcome: 'none' };
 }
 
-// One mark per night, oldest first: ✓ recorded, ✕ failed or none, – before any record.
-function marksOf({ seen, runs, from, to }) {
-  const times = [...seen, ...runs.filter(r => RUN_OK.includes(r.state)).map(r => r.finished_at)];
-  const all = [...times, ...runs.map(r => r.finished_at)].filter(Boolean);
-  const first = all.reduce((a, b) => (a === null || b < a ? b : a), null);
+// One mark per day, oldest first: ✓ a run finished, ✕ failed or did not start, – no run.
+function marksOf(runs, from) {
   return Array.from({ length: NIGHTS }, (_, i) => {
-    const offset = NIGHTS - 1 - i;
-    const night = nightOf(from, offset);
-    // The reported day also counts what ran during it, after noon.
-    if (within(times, night.start, offset === 0 ? to : night.end).length) return '✓';
-    return !first || first >= night.end ? '–' : '✕';
+    const { start, end } = dayOf(from, NIGHTS - 1 - i);
+    const day = runs.filter(r => r.finished_at >= start && r.finished_at < end).sort((a, b) => b.finished_at - a.finished_at);
+    if (!day.length || day[0].state === 'cancelled') return '–';
+    return RUN_OK.includes(day[0].state) ? '✓' : '✕';
   });
 }
 
-module.exports = function createDailyReport({ borgStore, shareStore, dates }) {
+module.exports = function createDailyReport({ borgStore, shareStore }) {
   return async function build({ from, to }) {
-    const since = nightOf(from, NIGHTS - 1).start;
-    const [borgs, seen, runs, open, folders] = await Promise.all([
-      borgStore.listBorgs(), borgStore.seenSince(since), borgStore.finishedRuns(since, to),
+    const [borgs, runs, open, folders] = await Promise.all([
+      borgStore.listBorgs(), borgStore.finishedRuns(dayOf(from, NIGHTS - 1).start, to),
       borgStore.runsOverview().then(r => r.open), shareStore.listSbl01()
     ]);
-
-    const results = [];
-    for (const borg of borgs.filter(b => b.mode === 'active')) {
-      const status = await borgStore.getStatus(borg.id);
-      // The saved read's newest archive counts too (a read made before this record began).
-      const read = new Date((status && status.good && status.good.archives && status.good.archives.newest
-        && status.good.archives.newest.time) || NaN);
-      const records = {
-        borg, from, to, status,
-        seen: [...seen.filter(s => s.borg_id === borg.id).map(s => s.archive_time), ...(Number.isNaN(read.getTime()) ? [] : [read])],
-        runs: runs.filter(r => r.borg_id === borg.id),
-        open: open.find(r => r.borg_id === borg.id)
+    const results = borgs.filter(b => b.mode === 'active').map(borg => {
+      const own = runs.filter(r => r.borg_id === borg.id);
+      return {
+        name: borg.name,
+        ...judgeBorg({ runs: own, open: open.find(r => r.borg_id === borg.id), from, to }),
+        marks: marksOf(own, from)
       };
-      results.push({ name: borg.name, ...judgeBorg(records), marks: marksOf(records) });
-    }
+    });
     const syncs = folders.filter(f => f.run_at && f.run_at >= from && f.run_at < to);
     const copied = syncs.filter(f => SYNC_OK.includes(f.run_state));
     const notCopied = syncs.filter(f => SYNC_BAD.includes(f.run_state));
-
-    if (!results.length && !copied.length && !notCopied.length) {
-      return { light: 'watch', sentence: 'No backup recorded.', links: [link] };
-    }
 
     const named = outcome => results.filter(r => r.outcome === outcome).map(r => r.name);
     const parts = [];
     const say = (names, words) => { if (names.length) parts.push(words(joined(names))); };
     say(named('finished'), n => `${n} finished`);
     say(named('failed'), n => `${n} failed`);
-    say(named('missed'), n => `${n} did not run`);
+    say(named('notStarted'), n => `${n} did not start`);
     say(named('running'), n => `${n} still running`);
-    say(named('unrecorded'), n => `no backup recorded for ${n}`);
     if (copied.length || notCopied.length) {
       const words = [];
       if (copied.length) words.push(`${copied.length} finished`);
       if (notCopied.length) words.push(`${notCopied.length} failed`);
       parts.push(`copies of home folders to sbl01: ${words.join(', ')}`);
     }
-    const text = parts.join('; ');
-    const sentence = cut(`${text.charAt(0).toUpperCase()}${text.slice(1)}.`, 300);
+    const recorded = parts.length > 0;
+    if (recorded) say(named('none'), n => `no run of ${n}`);
+    const sentence = recorded ? cut(`In MFF: ${parts.join('; ')}.`, 300) : 'No backup recorded in MFF.';
 
-    const lastText = r => (r.last ? ` (last one ${dates.formatDateTime(r.last)})` : '');
     const needs = [];
     for (const r of results) {
       if (r.outcome === 'failed') needs.push(`${r.name}: the backup failed: ${r.why}.`);
-      else if (r.outcome === 'missed') needs.push(`${r.name}: the planned backup did not run${lastText(r)}.`);
-      else if (r.outcome === 'unrecorded' && r.why) needs.push(`${r.name}: no backup recorded, ${r.why}${lastText(r)}.`);
+      else if (r.outcome === 'notStarted') needs.push(`${r.name}: the backup did not start: ${r.why}.`);
     }
     for (const f of notCopied) needs.push(`Copy of ${f.folder_name} to sbl01 failed: ${syncReason(f)}.`);
 
     let light = 'ok';
     if (needs.length) light = 'problem';
-    else if (named('unrecorded').length || named('running').length) light = 'watch';
+    else if (!recorded || named('running').length) light = 'watch';
 
     const report = { light, sentence, needs: needs.slice(0, 10).map(t => ({ text: cut(t, 300), link })), links: [link] };
-    if (results.length) {
-      // One row of marks for all, and one line of marks for each backup (at most 4, the worst first).
+    // Marks only when there is a run to show in the 7 days.
+    if (results.some(r => r.marks.some(m => m !== '–'))) {
       const lights = Array.from({ length: NIGHTS }, (_, i) => {
         const marks = results.map(r => r.marks[i]);
         if (marks.includes('✕')) return 'problem';
-        return marks.includes('–') ? 'watch' : 'ok';
+        return marks.includes('✓') ? 'ok' : 'watch';
       });
       report.graph = {
-        type: 'nights', title: 'Backups, last 7 nights',
-        labels: Array.from({ length: NIGHTS }, (_, i) => nightOf(from, NIGHTS - 1 - i).label), lights
+        type: 'nights', title: 'Backups run in MFF, last 7 days',
+        labels: Array.from({ length: NIGHTS }, (_, i) => dayOf(from, NIGHTS - 1 - i).label), lights
       };
-      const order = ['failed', 'missed', 'unrecorded', 'running', 'finished'];
+      // One line of marks for each backup, at most 4, those that need someone first.
+      const order = ['failed', 'notStarted', 'running', 'finished', 'none'];
       report.figures = [...results].sort((a, b) => order.indexOf(a.outcome) - order.indexOf(b.outcome)).slice(0, 4)
         .map(r => ({ label: r.name, value: r.marks.join(' ') }));
     }

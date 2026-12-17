@@ -156,14 +156,6 @@ CREATE TABLE IF NOT EXISTS backup_borg_status (
   read_error_at TIMESTAMP NULL DEFAULT NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
--- The time of each newest archive that a read of a Borg has shown, for the
--- daily report: it says which nights have a backup.
-CREATE TABLE IF NOT EXISTS backup_borg_seen (
-  borg_id BIGINT NOT NULL,
-  archive_time DATETIME NOT NULL,
-  PRIMARY KEY (borg_id, archive_time)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
-
 -- Runs of a Borg: waiting, running, finished. open_key is borg_id while the run
 -- is waiting or running and NULL after, so that one Borg has at most one open run.
 -- state: queued, running, done, done_warnings, failed, cancelled, interrupted.
