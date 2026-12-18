@@ -208,18 +208,6 @@
   font-size: 13px;
 }
 
-.log {
-  max-height: 260px;
-  overflow: auto;
-  background-color: var(--surface-alt);
-  border: 1px solid var(--line);
-  border-radius: 4px;
-  padding: 6px 8px;
-  font-size: 12px;
-  white-space: pre-wrap;
-  word-break: break-all;
-}
-
 .overlay {
   position: fixed;
   inset: 0;

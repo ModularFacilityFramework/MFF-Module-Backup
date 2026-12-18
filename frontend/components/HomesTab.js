@@ -44,13 +44,10 @@ const COUNT_PROBLEMS = {
 
 const REFRESH_MS = 10000; // only while a count is running
 
-// Stand-in for a core without user help (before v0.1.303).
-const NoHelpTip = ({ children }) => children || null;
-
 function FolderTable({ coreApi, folders, tableKey, onMark }) {
   const { dates, useSortedRows } = coreApi;
   const { SortHeader } = coreApi.ui;
-  const HelpTip = coreApi.ui.HelpTip || NoHelpTip;
+  const HelpTip = coreApi.ui.HelpTip;
   const table = useSortedRows(folders, COLUMNS, {
     rememberAs: `${manifest.id}.homes.${tableKey}`, defaultSort: DEFAULT_SORT
   });
@@ -167,7 +164,7 @@ function HomesTab({ coreApi }) {
     }
   }
 
-  const HelpTip = coreApi.ui.HelpTip || NoHelpTip;
+  const HelpTip = coreApi.ui.HelpTip;
   const onMark = mayMark ? mark : null;
   let homes;
   if (!data) homes = error ? <p className={styles.error}>{error}</p> : <p className={styles.loading}>Loading...</p>;

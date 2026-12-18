@@ -13,7 +13,6 @@ import {
 
 const REFRESH_MS = 30000;
 const BUSY_REFRESH_MS = 3000;
-const NoHelpTip = ({ children }) => children || null;
 const TONES = { error: styles.error, warning: styles.warning, info: styles.info };
 
 function lockText(status, dates) {
@@ -27,7 +26,7 @@ function lockText(status, dates) {
 
 function Card({ borg, coreApi, mayChange, onRun, onCancel, onSetup, logOpen, toggleLog }) {
   const { dates } = coreApi;
-  const HelpTip = coreApi.ui.HelpTip || NoHelpTip;
+  const { HelpTip, LogViewer } = coreApi.ui;
   const tip = (key, label) => <HelpTip module={manifest.id} tab="borg" tipKey={key}>{label}</HelpTip>;
   const s = borg.status;
   const word = STATES[borg.state] || { text: borg.state };
@@ -108,7 +107,7 @@ function Card({ borg, coreApi, mayChange, onRun, onCancel, onSetup, logOpen, tog
       {mayChange && logText && (
         <div>
           <button type="button" className={styles.link} onClick={() => toggleLog(borg.id)}>{logOpen ? 'Hide the log' : (borg.open ? 'Show the log' : 'Show the log of the last run')}</button>
-          {logOpen && <pre className={styles.log}>{logText}</pre>}
+          {logOpen && <LogViewer text={logText} label={`Log of ${borg.name}`} />}
         </div>
       )}
     </div>

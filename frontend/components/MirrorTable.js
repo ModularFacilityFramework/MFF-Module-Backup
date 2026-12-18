@@ -90,7 +90,6 @@ const NUMBERS = ['source', 'target'];
 
 const REFRESH_MS = 30000;
 const BUSY_REFRESH_MS = 3000; // while something waits or runs
-const NoHelpTip = ({ children }) => children || null;
 
 function countStatus(count, next, dates) {
   const nextText = next ? ` Next count of sizes: ${dates.formatDateTime(next)}.` : ' No count of sizes is scheduled.';
@@ -111,7 +110,7 @@ function countStatus(count, next, dates) {
 function MirrorTable({ coreApi, mayAct }) {
   const { api, dates, useSortedRows } = coreApi;
   const { SortHeader } = coreApi.ui;
-  const HelpTip = coreApi.ui.HelpTip || NoHelpTip;
+  const HelpTip = coreApi.ui.HelpTip;
   const [data, setData] = useState(null);
   const [error, setError] = useState('');
   const table = useSortedRows(data ? data.rows : [], COLUMNS, {

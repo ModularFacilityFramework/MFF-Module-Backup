@@ -8,7 +8,6 @@ import manifest from '../../module.manifest.json';
 import { serverError } from './format';
 
 const COMPRESSIONS = ['lz4', 'zstd,3', 'zlib,6', 'lzma,6', 'none'];
-const NoHelpTip = ({ children }) => children || null;
 const lines = text => text.split('\n').map(l => l.trim()).filter(Boolean);
 
 const START = {
@@ -22,7 +21,7 @@ const isForm = f => f === null || (typeof f === 'object' && Object.keys(START).e
 
 function BorgSetup({ coreApi, borg, onClose, onSaved }) {
   const { api, usePageState } = coreApi;
-  const HelpTip = coreApi.ui.HelpTip || NoHelpTip;
+  const HelpTip = coreApi.ui.HelpTip;
   // The text typed so far, kept when the user leaves the page and comes back.
   const [draft, setDraft] = usePageState(`${manifest.id}.borg.form`, null, isForm);
   const [allowed, setAllowed] = useState(null);

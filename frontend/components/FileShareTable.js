@@ -37,7 +37,6 @@ const COUNT_PROBLEMS = {
 };
 
 const REFRESH_MS = 30000; // only while a count is running
-const NoHelpTip = ({ children }) => children || null;
 
 function countStatus(count, next, dates) {
   const nextText = next ? ` Next count: ${dates.formatDateTime(next)}.` : ' No count is scheduled.';
@@ -58,7 +57,7 @@ function countStatus(count, next, dates) {
 function FileShareTable({ coreApi }) {
   const { api, dates, useSortedRows } = coreApi;
   const { SortHeader } = coreApi.ui;
-  const HelpTip = coreApi.ui.HelpTip || NoHelpTip;
+  const HelpTip = coreApi.ui.HelpTip;
   const [data, setData] = useState(null);
   const [error, setError] = useState('');
   const table = useSortedRows(data ? data.items : [], COLUMNS, {

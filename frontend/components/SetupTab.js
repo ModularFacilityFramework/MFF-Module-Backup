@@ -14,12 +14,10 @@ const MINUTES = Array.from({ length: 12 }, (_, i) => twoDigits(i * 5));
 const isDraft = d => d === null || (typeof d === 'object' && typeof d.baseFolder === 'string' &&
   Array.isArray(d.days) && typeof d.time === 'string');
 
-const NoHelpTip = ({ children }) => children || null;
-
 function SetupTab({ coreApi }) {
   const { api, usePageState } = coreApi;
   const { ServerFolderPicker } = coreApi.ui;
-  const HelpTip = coreApi.ui.HelpTip || NoHelpTip;
+  const HelpTip = coreApi.ui.HelpTip;
   const { canWrite } = coreApi.useModuleAccess(manifest.id);
   const mayWrite = canWrite ? canWrite('setup') : true; // older core: no canWrite
   const [saved, setSaved] = useState(null);

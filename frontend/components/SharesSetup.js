@@ -20,12 +20,10 @@ const FIELD_KEYS = FIELDS.map(f => f[0]);
 const isDraft = d => d === null || (typeof d === 'object' && FIELD_KEYS.every(k => typeof d[k] === 'string') &&
   Array.isArray(d.days) && typeof d.time === 'string');
 
-const NoHelpTip = ({ children }) => children || null;
-
 function SharesSetup({ coreApi }) {
   const { api, usePageState } = coreApi;
   const { ServerFolderPicker } = coreApi.ui;
-  const HelpTip = coreApi.ui.HelpTip || NoHelpTip;
+  const HelpTip = coreApi.ui.HelpTip;
   const { canWrite } = coreApi.useModuleAccess(manifest.id);
   const mayWrite = canWrite ? canWrite('setup') : true;
   const [saved, setSaved] = useState(null);

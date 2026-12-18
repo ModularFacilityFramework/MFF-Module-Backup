@@ -46,9 +46,6 @@ const tabBarStyle = {
 // The "?" sits at the right end of the sub-tab bar: the page has no title.
 const helpSlotStyle = { marginLeft: 'auto', alignSelf: 'center', paddingRight: 'var(--page-padding)' };
 
-// Stand-in for a core without user help (before v0.1.303).
-const NoHelpIcon = () => null;
-
 function tabStyle(isActive) {
   return {
     padding: '6px 14px',
@@ -67,7 +64,7 @@ function Dashboard({ coreApi }) {
   const { usePageState, useModuleAccess } = coreApi;
   // pages: the declared pages this user has (null = none declared).
   const { loading, pages } = useModuleAccess(manifest.id);
-  const HelpIcon = (coreApi.ui && coreApi.ui.HelpIcon) || NoHelpIcon;
+  const { HelpIcon } = coreApi.ui;
 
   // The selected tab is remembered per user (survives leaving the page, a
   // reload and a logout) - see "usePageState" in docs/MFF-Core_module-core-api.md.
