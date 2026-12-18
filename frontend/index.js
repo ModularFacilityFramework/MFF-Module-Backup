@@ -14,8 +14,7 @@
 import Dashboard from './components/Dashboard';
 import manifest from '../module.manifest.json';
 
-// Layout options (core v0.1.275; an older core ignores them, so no feature test
-// is needed just to register):
+// Layout options:
 //   icon: one or two characters shown in the left menu (default: the first
 //     letter of the label).
 //   viewer: true  - for a full-screen viewer (Moorhen, CCP4i2, cryoSPARC, image

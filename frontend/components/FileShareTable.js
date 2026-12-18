@@ -1,7 +1,6 @@
 // What is on the file share, measured by file length. It
 // shows saved figures only; opening it counts nothing.
 import React, { useCallback, useEffect, useState } from 'react';
-import styles from '../styles/Backup.module.css';
 import manifest from '../../module.manifest.json';
 import { formatSize, formatCount, serverError } from './format';
 
@@ -77,55 +76,57 @@ function FileShareTable({ coreApi }) {
   }, [running, load]);
 
   // The heading carries the name of the folder chosen in Setup.
-  const heading = <div className={styles.section}>{data && data.name ? `File share: ${data.name}` : 'File share'}</div>;
+  const heading = <div className="mff-box-title">{data && data.name ? `File share: ${data.name}` : 'File share'}</div>;
   if (!data) {
-    return <div>{heading}{error ? <p className={styles.error}>{error}</p> : <p className={styles.loading}>Loading...</p>}</div>;
+    return <div>{heading}{error ? <p className="mff-error">{error}</p> : <p className="mff-loading">Loading...</p>}</div>;
   }
   if (!data.baseFolderSet) {
-    return <div>{heading}<p className={styles.empty}>The folder of the file share is not set. An administrator chooses it on the Setup tab.</p></div>;
+    return <div>{heading}<p className="mff-empty">The folder of the file share is not set. An administrator chooses it on the Setup tab.</p></div>;
   }
 
   return (
     <div>
       {heading}
-      {error && <p className={styles.error}>{error}</p>}
-      {!data.mounted && <p className={styles.error}>The file share is not mounted on the server at the moment. These are the last figures that were saved.</p>}
-      {data.mounted && !data.listOk && <p className={styles.error}>The file share could not be read. This is the last list that was saved.</p>}
-      <p className={styles.status}>{countStatus(data.lastCount, data.nextCount, dates)}</p>
-      <p className={styles.note}>
+      {error && <p className="mff-error">{error}</p>}
+      {!data.mounted && <p className="mff-error">The file share is not mounted on the server at the moment. These are the last figures that were saved.</p>}
+      {data.mounted && !data.listOk && <p className="mff-error">The file share could not be read. This is the last list that was saved.</p>}
+      <p>{countStatus(data.lastCount, data.nextCount, dates)}</p>
+      <p className="mff-note">
         Size is the length of the files, not the disc space used: a network share does not report that reliably.
         The share belongs to the University; the space left on it is theirs and is not shown here.
       </p>
-      {data.items.length === 0 ? <p className={styles.empty}>None.</p> : (
-        <table className={styles.table}>
-          <thead>
-            <tr>
-              {HEADERS.map(([key, label]) => (
-                <SortHeader key={key} table={table} column={key} label={label} className={NUMBERS.includes(key) ? styles.number : undefined}>
-                  <HelpTip module={manifest.id} tab="homes" tipKey={`fileshare_${key}`}>{label}</HelpTip>
-                </SortHeader>
-              ))}
-            </tr>
-          </thead>
-          <tbody>
-            {table.rows.map(i => (
-              <tr key={i.id}>
-                <td>{groupOf(i)}</td>
-                <td className={i.folder_name ? undefined : styles.muted}>{folderOf(i)}</td>
-                <td>{i.user_name}</td>
-                <td>{i.human_name}</td>
-                <td className={styles.number}>{formatSize(i.size_bytes)}</td>
-                <td className={styles.number}>{formatCount(i.file_count)}</td>
-                <td>
-                  {i.measured_at ? dates.formatDateTime(i.measured_at) : <span className={styles.muted}>not yet</span>}
-                  {i.count_problem && (
-                    <div className={styles.warning}>Last count failed: {FOLDER_PROBLEMS[i.count_problem] || 'unknown reason'}. The figures are from an earlier count.</div>
-                  )}
-                </td>
+      {data.items.length === 0 ? <p className="mff-empty">None.</p> : (
+        <div className="mff-table-wrap">
+          <table className="mff-table mff-table-compact">
+            <thead>
+              <tr>
+                {HEADERS.map(([key, label]) => (
+                  <SortHeader key={key} table={table} column={key} label={label} className={NUMBERS.includes(key) ? 'mff-num' : undefined}>
+                    <HelpTip module={manifest.id} tab="homes" tipKey={`fileshare_${key}`}>{label}</HelpTip>
+                  </SortHeader>
+                ))}
               </tr>
-            ))}
-          </tbody>
-        </table>
+            </thead>
+            <tbody>
+              {table.rows.map(i => (
+                <tr key={i.id}>
+                  <td>{groupOf(i)}</td>
+                  <td className={i.folder_name ? undefined : 'mff-muted'}>{folderOf(i)}</td>
+                  <td>{i.user_name}</td>
+                  <td>{i.human_name}</td>
+                  <td className="mff-num">{formatSize(i.size_bytes)}</td>
+                  <td className="mff-num">{formatCount(i.file_count)}</td>
+                  <td>
+                    {i.measured_at ? dates.formatDateTime(i.measured_at) : <span className="mff-muted">not yet</span>}
+                    {i.count_problem && (
+                      <div className="mff-warn-text">Last count failed: {FOLDER_PROBLEMS[i.count_problem] || 'unknown reason'}. The figures are from an earlier count.</div>
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
       )}
     </div>
   );

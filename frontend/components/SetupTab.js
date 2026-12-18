@@ -1,7 +1,6 @@
 // The Setup tab: which folder holds the home folders, and when they are counted;
 // then the two shares (SharesSetup).
 import React, { useEffect, useState } from 'react';
-import styles from '../styles/Backup.module.css';
 import manifest from '../../module.manifest.json';
 import { serverError } from './format';
 import SharesSetup from './SharesSetup';
@@ -19,7 +18,7 @@ function SetupTab({ coreApi }) {
   const { ServerFolderPicker } = coreApi.ui;
   const HelpTip = coreApi.ui.HelpTip;
   const { canWrite } = coreApi.useModuleAccess(manifest.id);
-  const mayWrite = canWrite ? canWrite('setup') : true; // older core: no canWrite
+  const mayWrite = canWrite('setup');
   const [saved, setSaved] = useState(null);
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
@@ -31,7 +30,7 @@ function SetupTab({ coreApi }) {
     api.get('/backup/setup').then(res => setSaved(res.data)).catch(err => setError(serverError(err)));
   }, [api]);
 
-  if (!saved) return error ? <p className={styles.error}>{error}</p> : <p className={styles.loading}>Loading...</p>;
+  if (!saved) return error ? <p className="mff-error">{error}</p> : <p className="mff-loading">Loading...</p>;
 
   const form = draft || saved;
   const change = part => {
@@ -58,19 +57,19 @@ function SetupTab({ coreApi }) {
 
   return (
     <div>
-      {error && <p className={styles.error}>{error}</p>}
-      <div className={styles.form}>
+      {error && <p className="mff-error">{error}</p>}
+      <div className="mff-form-grid">
         <HelpTip module={manifest.id} tab="setup" tipKey="base_folder">Base folder</HelpTip>
         <div>
-          {form.baseFolder || <span className={styles.muted}>not set</span>}
-          {saved.baseFromServer && <span className={styles.muted}> (set on the server)</span>}
-          {mayWrite && !saved.baseFromServer && <button type="button" className={styles.secondary} onClick={() => setChoosing(true)}>Choose...</button>}
+          {form.baseFolder || <span className="mff-muted">not set</span>}
+          {saved.baseFromServer && <span className="mff-muted"> (set on the server)</span>}
+          {mayWrite && !saved.baseFromServer && <button type="button" className="mff-btn" onClick={() => setChoosing(true)}>Choose...</button>}
         </div>
 
         <HelpTip module={manifest.id} tab="setup" tipKey="count_days">Count on</HelpTip>
-        <div className={styles.days}>
+        <div className="mff-toolbar">
           {DAYS.map((day, i) => (
-            <label key={day}>
+            <label key={day} className="mff-check">
               <input
                 type="checkbox"
                 disabled={!mayWrite}
@@ -85,22 +84,22 @@ function SetupTab({ coreApi }) {
 
         <HelpTip module={manifest.id} tab="setup" tipKey="count_time">At</HelpTip>
         <div>
-          <select aria-label="Hour" disabled={!mayWrite} value={hour} onChange={e => change({ time: `${e.target.value}:${minute}` })}>
+          <select className="mff-input" aria-label="Hour" disabled={!mayWrite} value={hour} onChange={e => change({ time: `${e.target.value}:${minute}` })}>
             {HOURS.map(h => <option key={h}>{h}</option>)}
           </select>
           {' : '}
-          <select aria-label="Minutes" disabled={!mayWrite} value={minute} onChange={e => change({ time: `${hour}:${e.target.value}` })}>
+          <select className="mff-input" aria-label="Minutes" disabled={!mayWrite} value={minute} onChange={e => change({ time: `${hour}:${e.target.value}` })}>
             {MINUTES.map(m => <option key={m}>{m}</option>)}
           </select>
         </div>
       </div>
-      <p className={styles.note}>
+      <p className="mff-note">
         This schedule is optional: the Update button on the Home folders tab counts at any time. {form.days.length === 0 &&
           'No day is chosen, so no count starts by itself. '}
         A count reads every home folder at low disc priority and can take hours.
       </p>
       {mayWrite && (
-        <button type="button" className={styles.primary} disabled={!draft || !form.baseFolder || saving} onClick={save}>Save</button>
+        <button type="button" className="mff-btn mff-btn-primary" disabled={!draft || !form.baseFolder || saving} onClick={save}>Save</button>
       )}
       {choosing && mayWrite && (
         <ServerFolderPicker

@@ -2,7 +2,6 @@
 // It shows saved figures only; opening it measures nothing. One sync runs at a
 // time; the others wait in the queue, which the server keeps.
 import React, { useCallback, useEffect, useState } from 'react';
-import styles from '../styles/Backup.module.css';
 import manifest from '../../module.manifest.json';
 import { formatSize, formatCount, serverError } from './format';
 
@@ -156,70 +155,72 @@ function MirrorTable({ coreApi, mayAct }) {
   }
 
   // The heading carries the name of the folder chosen in Setup.
-  const heading = <div className={styles.section}>{data && data.name ? `${data.name}: copy of the Linux home folders` : 'Copy of the Linux home folders on the second storage server'}</div>;
+  const heading = <div className="mff-box-title">{data && data.name ? `${data.name}: copy of the Linux home folders` : 'Copy of the Linux home folders on the second storage server'}</div>;
   if (!data) {
-    return <div>{heading}{error ? <p className={styles.error}>{error}</p> : <p className={styles.loading}>Loading...</p>}</div>;
+    return <div>{heading}{error ? <p className="mff-error">{error}</p> : <p className="mff-loading">Loading...</p>}</div>;
   }
   if (!data.configured) {
-    return <div>{heading}<p className={styles.empty}>The Linux homes folder and the folders of the second storage server are not all set. An administrator chooses them on the Setup tab.</p></div>;
+    return <div>{heading}<p className="mff-empty">The Linux homes folder and the folders of the second storage server are not all set. An administrator chooses them on the Setup tab.</p></div>;
   }
 
   return (
     <div>
       {heading}
-      {error && <p className={styles.error}>{error}</p>}
-      {!data.mounted && <p className={styles.error}>The second storage server is not mounted on this server at the moment. These are the last figures that were saved, and nothing can be synced.</p>}
-      {data.mounted && !data.listOk && <p className={styles.error}>The copy on the second server could not be read. This is the last list that was saved.</p>}
-      <p className={styles.status}>{countStatus(data.lastCount, data.nextCount, dates)}</p>
-      <p className={styles.note}>
+      {error && <p className="mff-error">{error}</p>}
+      {!data.mounted && <p className="mff-error">The second storage server is not mounted on this server at the moment. These are the last figures that were saved, and nothing can be synced.</p>}
+      {data.mounted && !data.listOk && <p className="mff-error">The copy on the second server could not be read. This is the last list that was saved.</p>}
+      <p>{countStatus(data.lastCount, data.nextCount, dates)}</p>
+      <p className="mff-note">
         A sync copies new and changed files to the second server and deletes from the copy what is gone from the Linux home. It takes one folder at a
         time, over a slow network; the others wait in the queue.
       </p>
-      {data.rows.length === 0 ? <p className={styles.empty}>None.</p> : (
-        <table className={styles.table}>
-          <thead>
-            <tr>
-              {HEADERS.map(([key, label]) => (
-                <SortHeader key={key} table={table} column={key} label={label} className={NUMBERS.includes(key) ? styles.number : undefined}>
-                  <HelpTip module={manifest.id} tab="homes" tipKey={`mirror_${key}`}>{label}</HelpTip>
-                </SortHeader>
-              ))}
-              {mayAct && <th><HelpTip module={manifest.id} tab="homes" tipKey="mirror_sync">Sync</HelpTip></th>}
-            </tr>
-          </thead>
-          <tbody>
-            {table.rows.map(r => {
-              const state = stateOf(r);
-              const toneClass = { error: styles.error, warning: styles.warning }[state.tone];
-              return (
-                <tr key={r.folder}>
-                  <td>{r.folder}</td>
-                  <td className={r.humanName ? undefined : styles.muted}>{r.humanName}</td>
-                  <td className={styles.number}>{formatSize(r.sourceBytes)}</td>
-                  <td className={styles.number}>
-                    {r.onTarget ? formatSize(r.targetBytes) : ''}
-                    {r.onTarget && r.targetBytes === null && <span className={styles.muted}>not yet</span>}
-                    {r.targetMeasuredAt && <div className={styles.muted}>{dates.formatDateTime(r.targetMeasuredAt)}</div>}
-                    {r.countProblem && <div className={styles.warning}>Last count failed: {FOLDER_PROBLEMS[r.countProblem] || 'unknown reason'}</div>}
-                  </td>
-                  <td>{r.lastSyncAt ? dates.formatDateTime(r.lastSyncAt) : <span className={styles.muted}>never</span>}</td>
-                  <td title={state.hint}>
-                    <span className={toneClass}>{state.text}</span>
-                    {r.run && !r.queue && r.run.at && r.kind === 'home' && <div className={styles.muted}>{dates.formatDateTime(r.run.at)}</div>}
-                  </td>
-                  {mayAct && (
-                    <td>
-                      {r.queue && <button type="button" className={styles.secondary} onClick={() => cancel(r)}>Cancel</button>}
-                      {!r.queue && r.kind === 'home' && (
-                        <button type="button" className={styles.primary} disabled={!data.mounted} onClick={() => sync(r)}>Sync</button>
-                      )}
+      {data.rows.length === 0 ? <p className="mff-empty">None.</p> : (
+        <div className="mff-table-wrap">
+          <table className="mff-table mff-table-compact">
+            <thead>
+              <tr>
+                {HEADERS.map(([key, label]) => (
+                  <SortHeader key={key} table={table} column={key} label={label} className={NUMBERS.includes(key) ? 'mff-num' : undefined}>
+                    <HelpTip module={manifest.id} tab="homes" tipKey={`mirror_${key}`}>{label}</HelpTip>
+                  </SortHeader>
+                ))}
+                {mayAct && <th><HelpTip module={manifest.id} tab="homes" tipKey="mirror_sync">Sync</HelpTip></th>}
+              </tr>
+            </thead>
+            <tbody>
+              {table.rows.map(r => {
+                const state = stateOf(r);
+                const toneClass = { error: 'mff-danger-text', warning: 'mff-warn-text' }[state.tone];
+                return (
+                  <tr key={r.folder}>
+                    <td>{r.folder}</td>
+                    <td className={r.humanName ? undefined : 'mff-muted'}>{r.humanName}</td>
+                    <td className="mff-num">{formatSize(r.sourceBytes)}</td>
+                    <td className="mff-num">
+                      {r.onTarget ? formatSize(r.targetBytes) : ''}
+                      {r.onTarget && r.targetBytes === null && <span className="mff-muted">not yet</span>}
+                      {r.targetMeasuredAt && <div className="mff-muted">{dates.formatDateTime(r.targetMeasuredAt)}</div>}
+                      {r.countProblem && <div className="mff-warn-text">Last count failed: {FOLDER_PROBLEMS[r.countProblem] || 'unknown reason'}</div>}
                     </td>
-                  )}
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
+                    <td>{r.lastSyncAt ? dates.formatDateTime(r.lastSyncAt) : <span className="mff-muted">never</span>}</td>
+                    <td title={state.hint}>
+                      <span className={toneClass}>{state.text}</span>
+                      {r.run && !r.queue && r.run.at && r.kind === 'home' && <div className="mff-muted">{dates.formatDateTime(r.run.at)}</div>}
+                    </td>
+                    {mayAct && (
+                      <td>
+                        {r.queue && <button type="button" className="mff-btn mff-btn-small" onClick={() => cancel(r)}>Cancel</button>}
+                        {!r.queue && r.kind === 'home' && (
+                          <button type="button" className="mff-btn mff-btn-primary mff-btn-small" disabled={!data.mounted} onClick={() => sync(r)}>Sync</button>
+                        )}
+                      </td>
+                    )}
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
       )}
     </div>
   );

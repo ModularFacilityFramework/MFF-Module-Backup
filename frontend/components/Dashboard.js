@@ -33,33 +33,6 @@ const TABS = [
 // default instead of an error.
 const TAB_KEYS = TABS.map(t => t.key);
 
-// Sub-tab bar, same rules as core's own tab row (ui-guide, "Recurring layout
-// patterns"). Core already pads the page by 8 px, so there is no padding or
-// card of our own around the content, only a small gap under the bar.
-const tabBarStyle = {
-  display: 'flex',
-  borderBottom: '1px solid var(--line)',
-  marginBottom: 'var(--page-padding)',
-  backgroundColor: 'var(--surface-alt)'
-};
-
-// The "?" sits at the right end of the sub-tab bar: the page has no title.
-const helpSlotStyle = { marginLeft: 'auto', alignSelf: 'center', paddingRight: 'var(--page-padding)' };
-
-function tabStyle(isActive) {
-  return {
-    padding: '6px 14px',
-    cursor: 'pointer',
-    backgroundColor: isActive ? 'var(--surface)' : 'transparent',
-    borderBottom: isActive ? '2px solid var(--brand)' : '2px solid transparent',
-    color: isActive ? 'var(--brand)' : 'var(--ink)',
-    fontWeight: isActive ? 600 : 'normal',
-    fontSize: '13px'
-  };
-}
-
-const noteStyle = { color: 'var(--ink-muted)', fontStyle: 'italic' };
-
 function Dashboard({ coreApi }) {
   const { usePageState, useModuleAccess } = coreApi;
   // pages: the declared pages this user has (null = none declared).
@@ -71,30 +44,32 @@ function Dashboard({ coreApi }) {
   // Key shape: <moduleId>.<page>.<what>.
   const [activeTab, setActiveTab] = usePageState(`${manifest.id}.dashboard.tab`, 'homes', TAB_KEYS);
 
-  if (loading) return <div style={noteStyle}>Loading...</div>;
+  if (loading) return <div className="mff-loading">Loading...</div>;
   const tabs = TABS.filter(t => !pages || pages.includes(t.key));
   // A saved tab this user no longer has falls back to their first one.
   const currentTab = tabs.find(t => t.key === activeTab) || tabs[0];
-  if (!currentTab) return <div style={noteStyle}>No page of this module is open to you.</div>;
+  if (!currentTab) return <div className="mff-empty">No page of this module is open to you.</div>;
   const ActiveComponent = currentTab.component;
 
   return (
     <div>
-      <div style={tabBarStyle}>
+      <div className="mff-tabs mff-subtabs" role="tablist">
         {tabs.map(tab => (
-          <div
+          <button
             key={tab.key}
-            style={tabStyle(tab.key === currentTab.key)}
+            type="button"
+            role="tab"
+            className="mff-tab"
+            aria-selected={tab.key === currentTab.key}
             onClick={() => setActiveTab(tab.key)}
           >
             {tab.label}
-          </div>
+          </button>
         ))}
+        <span className="mff-spacer" />
         {/* Help for the inner tab shown: docs/help/<module id>/<tab key>.md.
             Draws nothing until that page exists. */}
-        <span style={helpSlotStyle}>
-          <HelpIcon module={manifest.id} page={currentTab.key} label={currentTab.label} />
-        </span>
+        <HelpIcon module={manifest.id} page={currentTab.key} label={currentTab.label} />
       </div>
       <ActiveComponent coreApi={coreApi} />
     </div>

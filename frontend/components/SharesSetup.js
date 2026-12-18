@@ -1,7 +1,6 @@
 // The Setup tab's part for the two shares: where they are mounted, and when
 // their sizes are counted. Nothing is counted until the folders are chosen.
 import React, { useEffect, useState } from 'react';
-import styles from '../styles/Backup.module.css';
 import manifest from '../../module.manifest.json';
 import { serverError } from './format';
 
@@ -25,7 +24,7 @@ function SharesSetup({ coreApi }) {
   const { ServerFolderPicker } = coreApi.ui;
   const HelpTip = coreApi.ui.HelpTip;
   const { canWrite } = coreApi.useModuleAccess(manifest.id);
-  const mayWrite = canWrite ? canWrite('setup') : true;
+  const mayWrite = canWrite('setup');
   const [saved, setSaved] = useState(null);
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
@@ -37,7 +36,7 @@ function SharesSetup({ coreApi }) {
     api.get('/backup/shares/setup').then(res => setSaved(res.data)).catch(err => setError(serverError(err)));
   }, [api]);
 
-  if (!saved) return error ? <p className={styles.error}>{error}</p> : <p className={styles.loading}>Loading...</p>;
+  if (!saved) return error ? <p className="mff-error">{error}</p> : <p className="mff-loading">Loading...</p>;
 
   const form = draft || saved;
   const change = part => {
@@ -64,24 +63,24 @@ function SharesSetup({ coreApi }) {
 
   return (
     <div>
-      <div className={styles.section}>File share and second storage server</div>
-      {error && <p className={styles.error}>{error}</p>}
-      <div className={styles.form}>
+      <div className="mff-box-title">File share and second storage server</div>
+      {error && <p className="mff-error">{error}</p>}
+      <div className="mff-form-grid">
         {FIELDS.map(([key, label, tip]) => (
           <React.Fragment key={key}>
             <HelpTip module={manifest.id} tab="setup" tipKey={tip}>{label}</HelpTip>
             <div>
-              {form[key] || <span className={styles.muted}>not set</span>}
-              {mayWrite && <button type="button" className={styles.secondary} onClick={() => setChoosing(key)}>Choose...</button>}
-              {mayWrite && form[key] && <button type="button" className={styles.secondary} onClick={() => change({ [key]: '' })}>Clear</button>}
+              {form[key] || <span className="mff-muted">not set</span>}
+              {mayWrite && <button type="button" className="mff-btn" onClick={() => setChoosing(key)}>Choose...</button>}
+              {mayWrite && form[key] && <button type="button" className="mff-btn" onClick={() => change({ [key]: '' })}>Clear</button>}
             </div>
           </React.Fragment>
         ))}
 
         <HelpTip module={manifest.id} tab="setup" tipKey="share_days">Measure sizes on</HelpTip>
-        <div className={styles.days}>
+        <div className="mff-toolbar">
           {DAYS.map((day, i) => (
-            <label key={day}>
+            <label key={day} className="mff-check">
               <input
                 type="checkbox"
                 disabled={!mayWrite}
@@ -96,22 +95,22 @@ function SharesSetup({ coreApi }) {
 
         <HelpTip module={manifest.id} tab="setup" tipKey="share_time">At</HelpTip>
         <div>
-          <select aria-label="Hour for the shares" disabled={!mayWrite} value={hour} onChange={e => change({ time: `${e.target.value}:${minute}` })}>
+          <select className="mff-input" aria-label="Hour for the shares" disabled={!mayWrite} value={hour} onChange={e => change({ time: `${e.target.value}:${minute}` })}>
             {HOURS.map(h => <option key={h}>{h}</option>)}
           </select>
           {' : '}
-          <select aria-label="Minutes for the shares" disabled={!mayWrite} value={minute} onChange={e => change({ time: `${hour}:${e.target.value}` })}>
+          <select className="mff-input" aria-label="Minutes for the shares" disabled={!mayWrite} value={minute} onChange={e => change({ time: `${hour}:${e.target.value}` })}>
             {MINUTES.map(m => <option key={m}>{m}</option>)}
           </select>
         </div>
       </div>
-      <p className={styles.note}>
+      <p className="mff-note">
         Choose the folder where each share is mounted. The file share is only ever read. The sizes are measured one folder at a time at low
         priority, the file share first and then the second server, and can take hours. The sync program on the server must be set to the same Linux homes
         folder and the same copy folder.
       </p>
       {mayWrite && (
-        <button type="button" className={styles.primary} disabled={!draft || saving} onClick={save}>Save</button>
+        <button type="button" className="mff-btn mff-btn-primary" disabled={!draft || saving} onClick={save}>Save</button>
       )}
       {choosing && mayWrite && (
         <ServerFolderPicker

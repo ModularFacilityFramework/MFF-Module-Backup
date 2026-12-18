@@ -3,7 +3,6 @@
 // locations from the list in the helper's own file, which this window shows.
 // Unsaved changes are kept when the user leaves the page.
 import React, { useEffect, useState } from 'react';
-import styles from '../styles/Backup.module.css';
 import manifest from '../../module.manifest.json';
 import { serverError } from './format';
 
@@ -21,7 +20,7 @@ const isForm = f => f === null || (typeof f === 'object' && Object.keys(START).e
 
 function BorgSetup({ coreApi, borg, onClose, onSaved }) {
   const { api, usePageState } = coreApi;
-  const HelpTip = coreApi.ui.HelpTip;
+  const { HelpTip, Dialog } = coreApi.ui;
   // The text typed so far, kept when the user leaves the page and comes back.
   const [draft, setDraft] = usePageState(`${manifest.id}.borg.form`, null, isForm);
   const [allowed, setAllowed] = useState(null);
@@ -65,49 +64,52 @@ function BorgSetup({ coreApi, borg, onClose, onSaved }) {
 
   const close = () => { setDraft(null); onClose(); };
 
+  const title = borg ? `Setup of ${borg.name}` : 'Add a Borg';
+  const actions = (
+    <>
+      <button type="button" className="mff-btn mff-btn-primary" disabled={saving} onClick={save}>Save</button>
+      <button type="button" className="mff-btn" onClick={close}>Cancel</button>
+    </>
+  );
+
   return (
-    <div className={styles.overlay}>
-      <div className={styles.popin} role="dialog" aria-label={borg ? `Setup of ${borg.name}` : 'Add a Borg'}>
-        <div className={styles.section}>{borg ? `Setup of ${borg.name}` : 'Add a Borg'}</div>
-        {error && <p className={styles.error}>{error}</p>}
-        {allowedError && <p className={styles.error}>{allowedError}</p>}
-        <div className={styles.form}>
-          {tip('borg_name', 'Name')}
-          <input type="text" value={form.name} onChange={e => set({ name: e.target.value })} maxLength={100} />
-          {tip('borg_mode', 'What it does')}
-          <select value={form.mode} onChange={e => set({ mode: e.target.value })}>
-            <option value="active">Active: Run backs up and prunes</option>
-            <option value="archive_only">Archive only: kept, never run or pruned</option>
-          </select>
-          {tip('borg_sources', 'Source folders')}
-          <div>
-            <textarea rows={3} value={form.sources} onChange={e => set({ sources: e.target.value })} placeholder="One folder on each line" />
-            {allowed && <div className={styles.muted}>Allowed: {allowed.sourceRoots.join(', ')}</div>}
-          </div>
-          {tip('borg_excludes', 'Leave out')}
-          <textarea rows={3} value={form.excludes} onChange={e => set({ excludes: e.target.value })} placeholder="One pattern on each line, for example /var/cache/*" />
-          {tip('borg_repo', 'Archive location')}
-          <div>
-            <input type="text" value={form.repo} onChange={e => set({ repo: e.target.value })} maxLength={500} />
-            {allowed && <div className={styles.muted}>Allowed: {allowed.repoRoots.join(', ')}. A run never makes a new archive: the folder must already be a Borg archive.</div>}
-          </div>
-          {tip('borg_compression', 'Compression')}
-          <select value={form.compression} onChange={e => set({ compression: e.target.value })}>
-            {compressions.map(c => <option key={c} value={c}>{c}</option>)}
-          </select>
-          {tip('borg_prefix', 'Archive name starts with')}
-          <input type="text" value={form.prefix} onChange={e => set({ prefix: e.target.value })} maxLength={64} />
-          {tip('borg_keep', 'Keep')}
-          <div className={styles.keeps}>
-            <label>daily <input type="number" min="0" max="3650" value={form.keepDaily} onChange={e => set({ keepDaily: e.target.value })} /></label>
-            <label>weekly <input type="number" min="0" max="3650" value={form.keepWeekly} onChange={e => set({ keepWeekly: e.target.value })} /></label>
-            <label>monthly <input type="number" min="0" max="3650" value={form.keepMonthly} onChange={e => set({ keepMonthly: e.target.value })} /></label>
-          </div>
+    <Dialog title={title} onClose={close} actions={actions} width={760}>
+      {error && <p className="mff-error">{error}</p>}
+      {allowedError && <p className="mff-error">{allowedError}</p>}
+      <div className="mff-form-grid">
+        {tip('borg_name', 'Name')}
+        <input type="text" className="mff-input mff-input-block" value={form.name} onChange={e => set({ name: e.target.value })} maxLength={100} />
+        {tip('borg_mode', 'What it does')}
+        <select className="mff-input mff-input-block" value={form.mode} onChange={e => set({ mode: e.target.value })}>
+          <option value="active">Active: Run backs up and prunes</option>
+          <option value="archive_only">Archive only: kept, never run or pruned</option>
+        </select>
+        {tip('borg_sources', 'Source folders')}
+        <div>
+          <textarea className="mff-input mff-input-block" rows={3} value={form.sources} onChange={e => set({ sources: e.target.value })} placeholder="One folder on each line" />
+          {allowed && <div className="mff-muted">Allowed: {allowed.sourceRoots.join(', ')}</div>}
         </div>
-        <button type="button" className={styles.primary} disabled={saving} onClick={save}>Save</button>
-        <button type="button" className={styles.secondary} onClick={close}>Cancel</button>
+        {tip('borg_excludes', 'Leave out')}
+        <textarea className="mff-input mff-input-block" rows={3} value={form.excludes} onChange={e => set({ excludes: e.target.value })} placeholder="One pattern on each line, for example /var/cache/*" />
+        {tip('borg_repo', 'Archive location')}
+        <div>
+          <input type="text" className="mff-input mff-input-block" value={form.repo} onChange={e => set({ repo: e.target.value })} maxLength={500} />
+          {allowed && <div className="mff-muted">Allowed: {allowed.repoRoots.join(', ')}. A run never makes a new archive: the folder must already be a Borg archive.</div>}
+        </div>
+        {tip('borg_compression', 'Compression')}
+        <select className="mff-input mff-input-block" value={form.compression} onChange={e => set({ compression: e.target.value })}>
+          {compressions.map(c => <option key={c} value={c}>{c}</option>)}
+        </select>
+        {tip('borg_prefix', 'Archive name starts with')}
+        <input type="text" className="mff-input mff-input-block" value={form.prefix} onChange={e => set({ prefix: e.target.value })} maxLength={64} />
+        {tip('borg_keep', 'Keep')}
+        <div className="mff-toolbar">
+          <label className="mff-check">daily <input type="number" className="mff-input" min="0" max="3650" value={form.keepDaily} onChange={e => set({ keepDaily: e.target.value })} /></label>
+          <label className="mff-check">weekly <input type="number" className="mff-input" min="0" max="3650" value={form.keepWeekly} onChange={e => set({ keepWeekly: e.target.value })} /></label>
+          <label className="mff-check">monthly <input type="number" className="mff-input" min="0" max="3650" value={form.keepMonthly} onChange={e => set({ keepMonthly: e.target.value })} /></label>
+        </div>
       </div>
-    </div>
+    </Dialog>
   );
 }
 

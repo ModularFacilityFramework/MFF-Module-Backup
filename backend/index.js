@@ -24,7 +24,7 @@ module.exports = function register(coreApi) {
   const pool = createPool(coreApi.getModuleConfig());
   const store = createStore(pool);
   const shareStore = createShareStore(pool);
-  const isShuttingDown = () => Boolean(coreApi.isShuttingDown && coreApi.isShuttingDown());
+  const isShuttingDown = () => Boolean(coreApi.isShuttingDown());
   const homes = createHomesService({ store, isShuttingDown });
   // One share at a time: the second server is measured after the file share, never beside it.
   let fileShare = null;
@@ -39,12 +39,10 @@ module.exports = function register(coreApi) {
   const presets = createPresetLoader({ store: borgStore, runHelper: startBorgHelper });
   const borg = createBorgService({ store: borgStore, isShuttingDown, presets });
   borg.start().catch(err => console.error('[backup] The Borg loop did not start:', err));
-  if (coreApi.onShutdown) coreApi.onShutdown(() => Promise.all([homes.stop(), fileShare.stop(), mirror.stop(), borg.stop()]));
+  coreApi.onShutdown(() => Promise.all([homes.stop(), fileShare.stop(), mirror.stop(), borg.stop()]));
 
-  // Backup's part of core's daily report (core v0.1.379 and later).
-  if (coreApi.registerDailyReport) {
-    coreApi.registerDailyReport(createDailyReport({ borgStore, shareStore }), { area: 'data' });
-  }
+  // Backup's part of core's daily report.
+  coreApi.registerDailyReport(createDailyReport({ borgStore, shareStore }), { area: 'data' });
 
   const router = express.Router();
   router.use(buildHomesRouter(coreApi, store, homes));

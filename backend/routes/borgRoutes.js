@@ -19,7 +19,7 @@ module.exports = function buildRouter(coreApi, store, borg, runHelper = startHel
   const look = [coreApi.authenticateToken, coreApi.requirePage('borg')];
   const change = [coreApi.authenticateToken, coreApi.requirePage('borg', { level: 'write' })];
   const who = req => (req.user && (req.user.username || String(req.user.id))) || null;
-  const mayChange = async req => (coreApi.hasPage ? Boolean(await coreApi.hasPage(req.user, 'borg', { level: 'write' })) : true);
+  const mayChange = async req => Boolean(await coreApi.hasPage(req.user, 'borg', { level: 'write' }));
 
   router.get('/borg', look, async (req, res) => {
     try {

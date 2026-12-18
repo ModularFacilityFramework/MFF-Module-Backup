@@ -3,7 +3,6 @@
 // second storage server.
 // It shows saved figures only; opening it counts nothing.
 import React, { useCallback, useEffect, useState } from 'react';
-import styles from '../styles/Backup.module.css';
 import manifest from '../../module.manifest.json';
 import { formatSize, formatCount, serverError } from './format';
 import FileShareTable from './FileShareTable';
@@ -52,47 +51,49 @@ function FolderTable({ coreApi, folders, tableKey, onMark }) {
     rememberAs: `${manifest.id}.homes.${tableKey}`, defaultSort: DEFAULT_SORT
   });
 
-  if (folders.length === 0) return <p className={styles.empty}>None.</p>;
+  if (folders.length === 0) return <p className="mff-empty">None.</p>;
   return (
-    <table className={styles.table}>
-      <thead>
-        <tr>
-          {HEADERS.map(([key, label]) => (
-            <SortHeader key={key} table={table} column={key} label={label} className={NUMBERS.includes(key) ? styles.number : undefined}>
-              <HelpTip module={manifest.id} tab="homes" tipKey={key}>{label}</HelpTip>
-            </SortHeader>
-          ))}
-          {onMark && <th><HelpTip module={manifest.id} tab="homes" tipKey="housekeeping">House-keeping</HelpTip></th>}
-        </tr>
-      </thead>
-      <tbody>
-        {table.rows.map(f => (
-          <tr key={f.id}>
-            <td>{f.folder_name}</td>
-            <td>{ownerOf(f)}</td>
-            <td className={f.user_name ? undefined : styles.muted}>{nameOf(f)}</td>
-            <td className={styles.number}>{formatSize(f.size_bytes)}</td>
-            <td className={styles.number}>{formatCount(f.file_count)}</td>
-            <td>
-              {f.measured_at ? dates.formatDateTime(f.measured_at) : <span className={styles.muted}>not yet</span>}
-              {f.count_problem && (
-                <div className={styles.warning}>Last count failed: {FOLDER_PROBLEMS[f.count_problem] || 'unknown reason'}</div>
-              )}
-            </td>
-            {onMark && (
-              <td>
-                <input
-                  type="checkbox"
-                  aria-label={`${f.folder_name} is a house-keeping folder`}
-                  checked={f.housekeeping}
-                  onChange={e => onMark(f, e.target.checked)}
-                />
-              </td>
-            )}
+    <div className="mff-table-wrap">
+      <table className="mff-table mff-table-compact">
+        <thead>
+          <tr>
+            {HEADERS.map(([key, label]) => (
+              <SortHeader key={key} table={table} column={key} label={label} className={NUMBERS.includes(key) ? 'mff-num' : undefined}>
+                <HelpTip module={manifest.id} tab="homes" tipKey={key}>{label}</HelpTip>
+              </SortHeader>
+            ))}
+            {onMark && <th><HelpTip module={manifest.id} tab="homes" tipKey="housekeeping">House-keeping</HelpTip></th>}
           </tr>
-        ))}
-      </tbody>
-    </table>
+        </thead>
+        <tbody>
+          {table.rows.map(f => (
+            <tr key={f.id}>
+              <td>{f.folder_name}</td>
+              <td>{ownerOf(f)}</td>
+              <td className={f.user_name ? undefined : 'mff-muted'}>{nameOf(f)}</td>
+              <td className="mff-num">{formatSize(f.size_bytes)}</td>
+              <td className="mff-num">{formatCount(f.file_count)}</td>
+              <td>
+                {f.measured_at ? dates.formatDateTime(f.measured_at) : <span className="mff-muted">not yet</span>}
+                {f.count_problem && (
+                  <div className="mff-warn-text">Last count failed: {FOLDER_PROBLEMS[f.count_problem] || 'unknown reason'}</div>
+                )}
+              </td>
+              {onMark && (
+                <td>
+                  <input
+                    type="checkbox"
+                    aria-label={`${f.folder_name} is a house-keeping folder`}
+                    checked={f.housekeeping}
+                    onChange={e => onMark(f, e.target.checked)}
+                  />
+                </td>
+              )}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
   );
 }
 
@@ -119,8 +120,8 @@ function HomesTab({ coreApi }) {
   const { api, dates } = coreApi;
   const access = coreApi.useModuleAccess(manifest.id);
   // Marking a folder is a Setup right: administrators and developers, unless granted to others.
-  const mayUpdate = !access.canWrite || access.canWrite('homes');
-  const mayMark = Boolean(access.pages && access.pages.includes('setup')) && (!access.canWrite || access.canWrite('setup'));
+  const mayUpdate = access.canWrite('homes');
+  const mayMark = Boolean(access.pages && access.pages.includes('setup')) && access.canWrite('setup');
   const [data, setData] = useState(null);
   const [error, setError] = useState('');
   const [asking, setAsking] = useState(false);
@@ -167,29 +168,29 @@ function HomesTab({ coreApi }) {
   const HelpTip = coreApi.ui.HelpTip;
   const onMark = mayMark ? mark : null;
   let homes;
-  if (!data) homes = error ? <p className={styles.error}>{error}</p> : <p className={styles.loading}>Loading...</p>;
+  if (!data) homes = error ? <p className="mff-error">{error}</p> : <p className="mff-loading">Loading...</p>;
   else if (!data.baseFolderSet) {
-    homes = <p className={styles.empty}>The home folders cannot be listed yet: the counting helper on the server is not set up.</p>;
+    homes = <p className="mff-empty">The home folders cannot be listed yet: the counting helper on the server is not set up.</p>;
   } else {
     homes = (
       <div>
-        {error && <p className={styles.error}>{error}</p>}
-        {!data.listOk && <p className={styles.error}>The base folder could not be read. This is the last list that was saved.</p>}
-        <p className={styles.status}>
+        {error && <p className="mff-error">{error}</p>}
+        {!data.listOk && <p className="mff-error">The base folder could not be read. This is the last list that was saved.</p>}
+        <p>
           {mayUpdate && (
-            <button type="button" className={styles.primary} disabled={running || asking} onClick={update}>
+            <button type="button" className="mff-btn mff-btn-primary" disabled={running || asking} onClick={update}>
               {running ? 'Counting...' : 'Update'}
             </button>
           )}{' '}
           {mayUpdate && <HelpTip module={manifest.id} tab="homes" tipKey="update">Measure the sizes now</HelpTip>}
         </p>
-        <p className={styles.status}>{countStatus(data.lastCount, data.nextCount, dates)}</p>
-        <p className={styles.note}>
+        <p>{countStatus(data.lastCount, data.nextCount, dates)}</p>
+        <p className="mff-note">
           Size is the disc space used, not the length of the files. A file with several names (hard links) is counted once.
         </p>
-        <div className={styles.section}>People&apos;s home folders</div>
+        <div className="mff-box-title">People&apos;s home folders</div>
         <FolderTable coreApi={coreApi} folders={data.folders.filter(f => !f.housekeeping)} tableKey="people" onMark={onMark} />
-        <div className={styles.section}>House-keeping folders</div>
+        <div className="mff-box-title">House-keeping folders</div>
         <FolderTable coreApi={coreApi} folders={data.folders.filter(f => f.housekeeping)} tableKey="housekeeping" onMark={onMark} />
       </div>
     );
