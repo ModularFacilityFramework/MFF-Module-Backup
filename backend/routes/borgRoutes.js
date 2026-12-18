@@ -26,7 +26,6 @@ module.exports = function buildRouter(coreApi, store, borg, runHelper = startHel
       const { borgs } = await borg.overview();
       if (!await mayChange(req)) {
         borgs.forEach(b => {
-          delete b.sources; delete b.excludes; delete b.repoPath;
           if (b.open) delete b.open.log;
           if (b.lastRun) delete b.lastRun.log;
         });

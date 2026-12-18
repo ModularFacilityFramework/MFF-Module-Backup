@@ -406,7 +406,10 @@ test('the API: settings are checked by the helper, access is by level, and paths
   state.write = false; // may look, not change
   const [status, looked] = await call('GET', '/borg');
   assert.equal(status, 200);
-  for (const text of [dir, repo, src]) assert.equal(JSON.stringify(looked).includes(text), false);
+  // The folders, the left-out patterns and the archive location are shown to readers; the log is not.
+  assert.equal('log' in (looked.borgs[0].lastRun || {}), false);
+  assert.deepEqual(looked.borgs[0].sources, [src]);
+  assert.equal(looked.borgs[0].repoPath, repo);
   assert.equal(looked.borgs[0].state !== undefined, true);
   for (const [method, url] of [['POST', '/borg'], ['PUT', `/borg/${body.id}`], ['POST', '/borg/run'], ['POST', '/borg/cancel'], ['GET', '/borg/allowed']]) {
     assert.equal((await call(method, url, method === 'GET' ? undefined : good))[0], 403, url);

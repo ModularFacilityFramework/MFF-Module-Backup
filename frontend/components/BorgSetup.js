@@ -7,6 +7,8 @@ import manifest from '../../module.manifest.json';
 import { serverError } from './format';
 
 const COMPRESSIONS = ['lz4', 'zstd,3', 'zlib,6', 'lzma,6', 'none'];
+// Every line shows without scrolling: one row for each line, one more, at least four.
+const rowsFor = text => Math.max(4, text.split('\n').length + 1);
 const lines = text => text.split('\n').map(l => l.trim()).filter(Boolean);
 
 const START = {
@@ -73,7 +75,7 @@ function BorgSetup({ coreApi, borg, onClose, onSaved }) {
   );
 
   return (
-    <Dialog title={title} onClose={close} actions={actions} width={760}>
+    <Dialog title={title} onClose={close} actions={actions} width={900}>
       {error && <p className="mff-error">{error}</p>}
       {allowedError && <p className="mff-error">{allowedError}</p>}
       <div className="mff-form-grid">
@@ -86,11 +88,11 @@ function BorgSetup({ coreApi, borg, onClose, onSaved }) {
         </select>
         {tip('borg_sources', 'Source folders')}
         <div>
-          <textarea className="mff-input mff-input-block" rows={3} value={form.sources} onChange={e => set({ sources: e.target.value })} placeholder="One folder on each line" />
+          <textarea className="mff-input mff-input-block" rows={rowsFor(form.sources)} value={form.sources} onChange={e => set({ sources: e.target.value })} placeholder="One folder on each line" />
           {allowed && <div className="mff-muted">Allowed: {allowed.sourceRoots.join(', ')}</div>}
         </div>
         {tip('borg_excludes', 'Leave out')}
-        <textarea className="mff-input mff-input-block" rows={3} value={form.excludes} onChange={e => set({ excludes: e.target.value })} placeholder="One pattern on each line, for example /var/cache/*" />
+        <textarea className="mff-input mff-input-block" rows={rowsFor(form.excludes)} value={form.excludes} onChange={e => set({ excludes: e.target.value })} placeholder="One pattern on each line, for example /var/cache/*" />
         {tip('borg_repo', 'Archive location')}
         <div>
           <input type="text" className="mff-input mff-input-block" value={form.repo} onChange={e => set({ repo: e.target.value })} maxLength={500} />

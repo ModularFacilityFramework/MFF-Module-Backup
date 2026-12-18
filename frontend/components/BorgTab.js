@@ -72,6 +72,12 @@ function Card({ borg, coreApi, mayChange, onRun, onCancel, onSetup, logOpen, tog
             </div>
           )}
         </dd>
+        <dt>{tip('borg_sources', 'Folders backed up')}</dt>
+        <dd>{borg.sources.map(folder => <div key={folder} className="mff-mono">{folder}</div>)}</dd>
+        {borg.excludes.length > 0 && <dt>{tip('borg_excludes', 'Left out')}</dt>}
+        {borg.excludes.length > 0 && <dd>{borg.excludes.map(pattern => <div key={pattern} className="mff-mono">{pattern}</div>)}</dd>}
+        <dt>{tip('borg_repo', 'Archive location')}</dt>
+        <dd className="mff-mono">{borg.repoPath}</dd>
         <dt>{tip('borg_archives', 'Archives')}</dt>
         <dd>
           {s && s.archives ? (
