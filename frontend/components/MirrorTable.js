@@ -108,11 +108,12 @@ function countStatus(count, next, dates) {
 
 function MirrorTable({ coreApi, mayAct }) {
   const { api, dates, useSortedRows } = coreApi;
-  const { SortHeader } = coreApi.ui;
+  const { SortHeader, SearchBox } = coreApi.ui;
   const HelpTip = coreApi.ui.HelpTip;
   const [data, setData] = useState(null);
   const [error, setError] = useState('');
-  const table = useSortedRows(data ? data.rows : [], COLUMNS, {
+  const search = coreApi.useSearchedRows(data ? data.rows : [], { rememberAs: `${manifest.id}.homes.find.mirror` });
+  const table = useSortedRows(search.rows, COLUMNS, {
     rememberAs: `${manifest.id}.homes.mirror`, defaultSort: DEFAULT_SORT
   });
 
@@ -175,52 +176,55 @@ function MirrorTable({ coreApi, mayAct }) {
         time, over a slow network; the others wait in the queue.
       </p>
       {data.rows.length === 0 ? <p className="mff-empty">None.</p> : (
-        <div className="mff-table-wrap">
-          <table className="mff-table mff-table-compact">
-            <thead>
-              <tr>
-                {HEADERS.map(([key, label]) => (
-                  <SortHeader key={key} table={table} column={key} label={label} className={NUMBERS.includes(key) ? 'mff-num' : undefined}>
-                    <HelpTip module={manifest.id} tab="homes" tipKey={`mirror_${key}`}>{label}</HelpTip>
-                  </SortHeader>
-                ))}
-                {mayAct && <th><HelpTip module={manifest.id} tab="homes" tipKey="mirror_sync">Sync</HelpTip></th>}
-              </tr>
-            </thead>
-            <tbody>
-              {table.rows.map(r => {
-                const state = stateOf(r);
-                const toneClass = { error: 'mff-danger-text', warning: 'mff-warn-text' }[state.tone];
-                return (
-                  <tr key={r.folder}>
-                    <td>{r.folder}</td>
-                    <td className={r.humanName ? undefined : 'mff-muted'}>{r.humanName}</td>
-                    <td className="mff-num">{formatSize(r.sourceBytes)}</td>
-                    <td className="mff-num">
-                      {r.onTarget ? formatSize(r.targetBytes) : ''}
-                      {r.onTarget && r.targetBytes === null && <span className="mff-muted">not yet</span>}
-                      {r.targetMeasuredAt && <div className="mff-muted">{dates.formatDateTime(r.targetMeasuredAt)}</div>}
-                      {r.countProblem && <div className="mff-warn-text">Last count failed: {FOLDER_PROBLEMS[r.countProblem] || 'unknown reason'}</div>}
-                    </td>
-                    <td>{r.lastSyncAt ? dates.formatDateTime(r.lastSyncAt) : <span className="mff-muted">never</span>}</td>
-                    <td title={state.hint}>
-                      <span className={toneClass}>{state.text}</span>
-                      {r.run && !r.queue && r.run.at && r.kind === 'home' && <div className="mff-muted">{dates.formatDateTime(r.run.at)}</div>}
-                    </td>
-                    {mayAct && (
-                      <td>
-                        {r.queue && <button type="button" className="mff-btn mff-btn-small" onClick={() => cancel(r)}>Cancel</button>}
-                        {!r.queue && r.kind === 'home' && (
-                          <button type="button" className="mff-btn mff-btn-primary mff-btn-small" disabled={!data.mounted} onClick={() => sync(r)}>Sync</button>
-                        )}
+        <>
+          <SearchBox search={search} placeholder="Search the folders on the second server" />
+          <div className="mff-table-wrap">
+            <table className="mff-table mff-table-compact">
+              <thead>
+                <tr>
+                  {HEADERS.map(([key, label]) => (
+                    <SortHeader key={key} table={table} column={key} label={label} className={NUMBERS.includes(key) ? 'mff-num' : undefined}>
+                      <HelpTip module={manifest.id} tab="homes" tipKey={`mirror_${key}`}>{label}</HelpTip>
+                    </SortHeader>
+                  ))}
+                  {mayAct && <th><HelpTip module={manifest.id} tab="homes" tipKey="mirror_sync">Sync</HelpTip></th>}
+                </tr>
+              </thead>
+              <tbody>
+                {table.rows.map(r => {
+                  const state = stateOf(r);
+                  const toneClass = { error: 'mff-danger-text', warning: 'mff-warn-text' }[state.tone];
+                  return (
+                    <tr key={r.folder}>
+                      <td>{r.folder}</td>
+                      <td className={r.humanName ? undefined : 'mff-muted'}>{r.humanName}</td>
+                      <td className="mff-num">{formatSize(r.sourceBytes)}</td>
+                      <td className="mff-num">
+                        {r.onTarget ? formatSize(r.targetBytes) : ''}
+                        {r.onTarget && r.targetBytes === null && <span className="mff-muted">not yet</span>}
+                        {r.targetMeasuredAt && <div className="mff-muted">{dates.formatDateTime(r.targetMeasuredAt)}</div>}
+                        {r.countProblem && <div className="mff-warn-text">Last count failed: {FOLDER_PROBLEMS[r.countProblem] || 'unknown reason'}</div>}
                       </td>
-                    )}
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
+                      <td>{r.lastSyncAt ? dates.formatDateTime(r.lastSyncAt) : <span className="mff-muted">never</span>}</td>
+                      <td title={state.hint}>
+                        <span className={toneClass}>{state.text}</span>
+                        {r.run && !r.queue && r.run.at && r.kind === 'home' && <div className="mff-muted">{dates.formatDateTime(r.run.at)}</div>}
+                      </td>
+                      {mayAct && (
+                        <td>
+                          {r.queue && <button type="button" className="mff-btn mff-btn-small" onClick={() => cancel(r)}>Cancel</button>}
+                          {!r.queue && r.kind === 'home' && (
+                            <button type="button" className="mff-btn mff-btn-primary mff-btn-small" disabled={!data.mounted} onClick={() => sync(r)}>Sync</button>
+                          )}
+                        </td>
+                      )}
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </>
       )}
     </div>
   );

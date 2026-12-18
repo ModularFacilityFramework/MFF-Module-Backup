@@ -45,55 +45,59 @@ const REFRESH_MS = 10000; // only while a count is running
 
 function FolderTable({ coreApi, folders, tableKey, onMark }) {
   const { dates, useSortedRows } = coreApi;
-  const { SortHeader } = coreApi.ui;
+  const { SortHeader, SearchBox } = coreApi.ui;
   const HelpTip = coreApi.ui.HelpTip;
-  const table = useSortedRows(folders, COLUMNS, {
+  const search = coreApi.useSearchedRows(folders, { rememberAs: `${manifest.id}.homes.find.${tableKey}` });
+  const table = useSortedRows(search.rows, COLUMNS, {
     rememberAs: `${manifest.id}.homes.${tableKey}`, defaultSort: DEFAULT_SORT
   });
 
   if (folders.length === 0) return <p className="mff-empty">None.</p>;
   return (
-    <div className="mff-table-wrap">
-      <table className="mff-table mff-table-compact">
-        <thead>
-          <tr>
-            {HEADERS.map(([key, label]) => (
-              <SortHeader key={key} table={table} column={key} label={label} className={NUMBERS.includes(key) ? 'mff-num' : undefined}>
-                <HelpTip module={manifest.id} tab="homes" tipKey={key}>{label}</HelpTip>
-              </SortHeader>
-            ))}
-            {onMark && <th><HelpTip module={manifest.id} tab="homes" tipKey="housekeeping">House-keeping</HelpTip></th>}
-          </tr>
-        </thead>
-        <tbody>
-          {table.rows.map(f => (
-            <tr key={f.id}>
-              <td>{f.folder_name}</td>
-              <td>{ownerOf(f)}</td>
-              <td className={f.user_name ? undefined : 'mff-muted'}>{nameOf(f)}</td>
-              <td className="mff-num">{formatSize(f.size_bytes)}</td>
-              <td className="mff-num">{formatCount(f.file_count)}</td>
-              <td>
-                {f.measured_at ? dates.formatDateTime(f.measured_at) : <span className="mff-muted">not yet</span>}
-                {f.count_problem && (
-                  <div className="mff-warn-text">Last count failed: {FOLDER_PROBLEMS[f.count_problem] || 'unknown reason'}</div>
-                )}
-              </td>
-              {onMark && (
-                <td>
-                  <input
-                    type="checkbox"
-                    aria-label={`${f.folder_name} is a house-keeping folder`}
-                    checked={f.housekeeping}
-                    onChange={e => onMark(f, e.target.checked)}
-                  />
-                </td>
-              )}
+    <>
+      <SearchBox search={search} placeholder="Search the folders" />
+      <div className="mff-table-wrap">
+        <table className="mff-table mff-table-compact">
+          <thead>
+            <tr>
+              {HEADERS.map(([key, label]) => (
+                <SortHeader key={key} table={table} column={key} label={label} className={NUMBERS.includes(key) ? 'mff-num' : undefined}>
+                  <HelpTip module={manifest.id} tab="homes" tipKey={key}>{label}</HelpTip>
+                </SortHeader>
+              ))}
+              {onMark && <th><HelpTip module={manifest.id} tab="homes" tipKey="housekeeping">House-keeping</HelpTip></th>}
             </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
+          </thead>
+          <tbody>
+            {table.rows.map(f => (
+              <tr key={f.id}>
+                <td>{f.folder_name}</td>
+                <td>{ownerOf(f)}</td>
+                <td className={f.user_name ? undefined : 'mff-muted'}>{nameOf(f)}</td>
+                <td className="mff-num">{formatSize(f.size_bytes)}</td>
+                <td className="mff-num">{formatCount(f.file_count)}</td>
+                <td>
+                  {f.measured_at ? dates.formatDateTime(f.measured_at) : <span className="mff-muted">not yet</span>}
+                  {f.count_problem && (
+                    <div className="mff-warn-text">Last count failed: {FOLDER_PROBLEMS[f.count_problem] || 'unknown reason'}</div>
+                  )}
+                </td>
+                {onMark && (
+                  <td>
+                    <input
+                      type="checkbox"
+                      aria-label={`${f.folder_name} is a house-keeping folder`}
+                      checked={f.housekeeping}
+                      onChange={e => onMark(f, e.target.checked)}
+                    />
+                  </td>
+                )}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </>
   );
 }
 

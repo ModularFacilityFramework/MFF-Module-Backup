@@ -55,11 +55,12 @@ function countStatus(count, next, dates) {
 
 function FileShareTable({ coreApi }) {
   const { api, dates, useSortedRows } = coreApi;
-  const { SortHeader } = coreApi.ui;
+  const { SortHeader, SearchBox } = coreApi.ui;
   const HelpTip = coreApi.ui.HelpTip;
   const [data, setData] = useState(null);
   const [error, setError] = useState('');
-  const table = useSortedRows(data ? data.items : [], COLUMNS, {
+  const search = coreApi.useSearchedRows(data ? data.items : [], { rememberAs: `${manifest.id}.homes.find.fileshare` });
+  const table = useSortedRows(search.rows, COLUMNS, {
     rememberAs: `${manifest.id}.homes.fileshare`, defaultSort: DEFAULT_SORT
   });
 
@@ -96,37 +97,40 @@ function FileShareTable({ coreApi }) {
         The share belongs to the University; the space left on it is theirs and is not shown here.
       </p>
       {data.items.length === 0 ? <p className="mff-empty">None.</p> : (
-        <div className="mff-table-wrap">
-          <table className="mff-table mff-table-compact">
-            <thead>
-              <tr>
-                {HEADERS.map(([key, label]) => (
-                  <SortHeader key={key} table={table} column={key} label={label} className={NUMBERS.includes(key) ? 'mff-num' : undefined}>
-                    <HelpTip module={manifest.id} tab="homes" tipKey={`fileshare_${key}`}>{label}</HelpTip>
-                  </SortHeader>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {table.rows.map(i => (
-                <tr key={i.id}>
-                  <td>{groupOf(i)}</td>
-                  <td className={i.folder_name ? undefined : 'mff-muted'}>{folderOf(i)}</td>
-                  <td>{i.user_name}</td>
-                  <td>{i.human_name}</td>
-                  <td className="mff-num">{formatSize(i.size_bytes)}</td>
-                  <td className="mff-num">{formatCount(i.file_count)}</td>
-                  <td>
-                    {i.measured_at ? dates.formatDateTime(i.measured_at) : <span className="mff-muted">not yet</span>}
-                    {i.count_problem && (
-                      <div className="mff-warn-text">Last count failed: {FOLDER_PROBLEMS[i.count_problem] || 'unknown reason'}. The figures are from an earlier count.</div>
-                    )}
-                  </td>
+        <>
+          <SearchBox search={search} placeholder="Search the file share folders" />
+          <div className="mff-table-wrap">
+            <table className="mff-table mff-table-compact">
+              <thead>
+                <tr>
+                  {HEADERS.map(([key, label]) => (
+                    <SortHeader key={key} table={table} column={key} label={label} className={NUMBERS.includes(key) ? 'mff-num' : undefined}>
+                      <HelpTip module={manifest.id} tab="homes" tipKey={`fileshare_${key}`}>{label}</HelpTip>
+                    </SortHeader>
+                  ))}
                 </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+              </thead>
+              <tbody>
+                {table.rows.map(i => (
+                  <tr key={i.id}>
+                    <td>{groupOf(i)}</td>
+                    <td className={i.folder_name ? undefined : 'mff-muted'}>{folderOf(i)}</td>
+                    <td>{i.user_name}</td>
+                    <td>{i.human_name}</td>
+                    <td className="mff-num">{formatSize(i.size_bytes)}</td>
+                    <td className="mff-num">{formatCount(i.file_count)}</td>
+                    <td>
+                      {i.measured_at ? dates.formatDateTime(i.measured_at) : <span className="mff-muted">not yet</span>}
+                      {i.count_problem && (
+                        <div className="mff-warn-text">Last count failed: {FOLDER_PROBLEMS[i.count_problem] || 'unknown reason'}. The figures are from an earlier count.</div>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </>
       )}
     </div>
   );
