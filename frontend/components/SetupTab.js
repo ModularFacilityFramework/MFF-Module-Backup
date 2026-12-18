@@ -15,7 +15,7 @@ const isDraft = d => d === null || (typeof d === 'object' && typeof d.baseFolder
 
 function SetupTab({ coreApi }) {
   const { api, usePageState } = coreApi;
-  const { ServerFolderPicker } = coreApi.ui;
+  const { ServerFolderPicker, Dialog } = coreApi.ui;
   const HelpTip = coreApi.ui.HelpTip;
   const { canWrite } = coreApi.useModuleAccess(manifest.id);
   const mayWrite = canWrite('setup');
@@ -25,6 +25,7 @@ function SetupTab({ coreApi }) {
   // Changes not saved yet are kept when the user leaves the page.
   const [draft, setDraft, clearDraft] = usePageState(`${manifest.id}.setup.draft`, null, isDraft);
   const [choosing, setChoosing] = usePageState(`${manifest.id}.setup.choosing`, false, [true, false]);
+  const [editing, setEditing] = usePageState(`${manifest.id}.setup.editing`, false, [true, false]);
 
   useEffect(() => {
     api.get('/backup/setup').then(res => setSaved(res.data)).catch(err => setError(serverError(err)));
@@ -47,6 +48,7 @@ function SetupTab({ coreApi }) {
       const res = await api.put('/backup/setup', form);
       setSaved(res.data);
       clearDraft();
+      setEditing(false);
       setError('');
     } catch (err) {
       setError(serverError(err));
@@ -55,53 +57,75 @@ function SetupTab({ coreApi }) {
     }
   }
 
+  const close = () => { clearDraft(); setEditing(false); setChoosing(false); };
+  const daysText = saved.days.length ? saved.days.map(d => DAYS[d - 1]).join(', ') : 'No day is chosen';
+  const actions = (
+    <>
+      <button type="button" className="mff-btn mff-btn-primary" disabled={!draft || !form.baseFolder || saving} onClick={save}>Save</button>
+      <button type="button" className="mff-btn" onClick={close}>Cancel</button>
+    </>
+  );
+
   return (
     <div>
-      {error && <p className="mff-error">{error}</p>}
-      <div className="mff-form-grid">
-        <HelpTip module={manifest.id} tab="setup" tipKey="base_folder">Base folder</HelpTip>
-        <div>
-          {form.baseFolder || <span className="mff-muted">not set</span>}
+      {error && !editing && <p className="mff-error">{error}</p>}
+      <dl className="mff-facts">
+        <dt><HelpTip module={manifest.id} tab="setup" tipKey="base_folder">Base folder</HelpTip></dt>
+        <dd>
+          {saved.baseFolder || <span className="mff-muted">not set</span>}
           {saved.baseFromServer && <span className="mff-muted"> (set on the server)</span>}
-          {mayWrite && !saved.baseFromServer && <button type="button" className="mff-btn" onClick={() => setChoosing(true)}>Choose...</button>}
-        </div>
-
-        <HelpTip module={manifest.id} tab="setup" tipKey="count_days">Count on</HelpTip>
-        <div className="mff-toolbar">
-          {DAYS.map((day, i) => (
-            <label key={day} className="mff-check">
-              <input
-                type="checkbox"
-                disabled={!mayWrite}
-                checked={form.days.includes(i + 1)}
-                onChange={e => change({
-                  days: e.target.checked ? [...form.days, i + 1].sort() : form.days.filter(d => d !== i + 1)
-                })}
-              /> {day}
-            </label>
-          ))}
-        </div>
-
-        <HelpTip module={manifest.id} tab="setup" tipKey="count_time">At</HelpTip>
-        <div>
-          <select className="mff-input" aria-label="Hour" disabled={!mayWrite} value={hour} onChange={e => change({ time: `${e.target.value}:${minute}` })}>
-            {HOURS.map(h => <option key={h}>{h}</option>)}
-          </select>
-          {' : '}
-          <select className="mff-input" aria-label="Minutes" disabled={!mayWrite} value={minute} onChange={e => change({ time: `${hour}:${e.target.value}` })}>
-            {MINUTES.map(m => <option key={m}>{m}</option>)}
-          </select>
-        </div>
-      </div>
+        </dd>
+        <dt><HelpTip module={manifest.id} tab="setup" tipKey="count_days">Count on</HelpTip></dt>
+        <dd>{daysText}</dd>
+        <dt><HelpTip module={manifest.id} tab="setup" tipKey="count_time">At</HelpTip></dt>
+        <dd>{saved.time}</dd>
+      </dl>
+      {mayWrite && <p><button type="button" className="mff-btn" onClick={() => setEditing(true)}>Edit</button></p>}
       <p className="mff-note">
-        This schedule is optional: the Update button on the Home folders tab counts at any time. {form.days.length === 0 &&
+        This schedule is optional: the Update button on the Home folders tab counts at any time. {saved.days.length === 0 &&
           'No day is chosen, so no count starts by itself. '}
         A count reads every home folder at low disc priority and can take hours.
       </p>
-      {mayWrite && (
-        <button type="button" className="mff-btn mff-btn-primary" disabled={!draft || !form.baseFolder || saving} onClick={save}>Save</button>
+      {editing && mayWrite && (
+        <Dialog title="Home folders: base folder and schedule" onClose={close} actions={actions}>
+          {error && <p className="mff-error">{error}</p>}
+          <div className="mff-form-grid">
+            <HelpTip module={manifest.id} tab="setup" tipKey="base_folder">Base folder</HelpTip>
+            <div>
+              {form.baseFolder || <span className="mff-muted">not set</span>}
+              {saved.baseFromServer && <span className="mff-muted"> (set on the server)</span>}
+              {!saved.baseFromServer && <button type="button" className="mff-btn" onClick={() => setChoosing(true)}>Choose...</button>}
+            </div>
+
+            <HelpTip module={manifest.id} tab="setup" tipKey="count_days">Count on</HelpTip>
+            <div className="mff-toolbar">
+              {DAYS.map((day, i) => (
+                <label key={day} className="mff-check">
+                  <input
+                    type="checkbox"
+                    checked={form.days.includes(i + 1)}
+                    onChange={e => change({
+                      days: e.target.checked ? [...form.days, i + 1].sort() : form.days.filter(d => d !== i + 1)
+                    })}
+                  /> {day}
+                </label>
+              ))}
+            </div>
+
+            <HelpTip module={manifest.id} tab="setup" tipKey="count_time">At</HelpTip>
+            <div>
+              <select className="mff-input" aria-label="Hour" value={hour} onChange={e => change({ time: `${e.target.value}:${minute}` })}>
+                {HOURS.map(h => <option key={h}>{h}</option>)}
+              </select>
+              {' : '}
+              <select className="mff-input" aria-label="Minutes" value={minute} onChange={e => change({ time: `${hour}:${e.target.value}` })}>
+                {MINUTES.map(m => <option key={m}>{m}</option>)}
+              </select>
+            </div>
+          </div>
+        </Dialog>
       )}
-      {choosing && mayWrite && (
+      {choosing && editing && mayWrite && (
         <ServerFolderPicker
           endpoint="/backup/server-folders"
           rememberAs={`${manifest.id}.setup.baseFolder`}
